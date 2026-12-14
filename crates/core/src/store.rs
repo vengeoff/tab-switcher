@@ -19,6 +19,8 @@ pub struct Data {
     pub learned: Vec<(String, Lang, u32)>,
     /// (app bundle id, language, accepted words)
     pub app_prior: Vec<(String, Lang, u32)>,
+    /// Adaptive thresholds per layout pair (from, to).
+    pub stats: Vec<(Lang, Lang, io::PairStats)>,
     /// Human-readable notes about skipped rows or failed first-run writes, for the UI.
     pub warnings: Vec<String>,
 }
@@ -78,12 +80,14 @@ impl Store {
         let autoreplace = self.rows("autoreplace.csv", io::read_pairs, &mut warnings)?;
         let learned = self.rows("learned.csv", io::read_learned, &mut warnings)?;
         let app_prior = self.rows("app_prior.csv", io::read_app_prior, &mut warnings)?;
+        let stats = self.rows("stats.csv", io::read_stats, &mut warnings)?;
         Ok(Data {
             settings,
             exceptions,
             autoreplace,
             learned,
             app_prior,
+            stats,
             warnings,
         })
     }
@@ -170,7 +174,8 @@ impl Store {
         self.write("exceptions.txt", &io::write_words(&d.exceptions))?;
         self.write("autoreplace.csv", &io::write_pairs(&d.autoreplace))?;
         self.write("learned.csv", &io::write_learned(&d.learned))?;
-        self.write("app_prior.csv", &io::write_app_prior(&d.app_prior))
+        self.write("app_prior.csv", &io::write_app_prior(&d.app_prior))?;
+        self.write("stats.csv", &io::write_stats(&d.stats))
     }
 
     /// None if the file is missing; invalid UTF-8 quarantines the file and gives None.
@@ -260,6 +265,16 @@ mod tests {
             autoreplace: vec![(s("a"), s("b"))],
             learned: vec![(s("hello"), Lang::En, 2)],
             app_prior: vec![(s("com.x"), Lang::En, 1), (s("com.x"), Lang::Ru, 2)],
+            stats: vec![(
+                Lang::Ru,
+                Lang::En,
+                io::PairStats {
+                    switches: 60,
+                    undos: 2,
+                    manual: 0,
+                    shift: 0.05,
+                },
+            )],
             warnings: vec![],
         };
         st.save(&d).unwrap();

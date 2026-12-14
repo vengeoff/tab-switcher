@@ -6,7 +6,7 @@
 //! in a keyboard callback must not turn every later keystroke into another panic.
 
 use crate::detect::{Detector, Evidence};
-use crate::engine::{Engine, LearnSink};
+use crate::engine::{Engine, LearnSink, Stat};
 use crate::io;
 use crate::layout::{KeyMap, Lang};
 use crate::learn::{UserData, parse_import};
@@ -66,6 +66,9 @@ impl Evidence for SharedUser {
     fn is_exception_prefix(&self, p: &str) -> bool {
         self.get().is_exception_prefix(p)
     }
+    fn margin_adj(&self, from: Lang, to: Lang) -> f32 {
+        self.get().margin_adj(from, to)
+    }
 }
 
 impl LearnSink for SharedUser {
@@ -80,6 +83,9 @@ impl LearnSink for SharedUser {
     }
     fn autoreplace(&self, w: &str) -> Option<String> {
         self.get().autoreplace(w)
+    }
+    fn count(&mut self, from: Lang, to: Lang, s: Stat) {
+        self.get().count(from, to, s)
     }
 }
 
@@ -167,6 +173,7 @@ impl Session {
             autoreplace: Vec::new(),
             learned: Vec::new(),
             app_prior: Vec::new(),
+            stats: Vec::new(),
             warnings: Vec::new(),
         };
         {
@@ -234,6 +241,7 @@ impl Session {
         })
     }
 
+    /// Also resets the adaptive thresholds (`stats.csv`).
     pub fn clear_learned(&self) -> Result<(), Error> {
         self.edit(|u| {
             u.clear_learned();

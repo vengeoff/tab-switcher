@@ -72,8 +72,12 @@ impl Sim {
     /// Fresh install: default settings and exception lists, learning off so results do not
     /// depend on the order of the data.
     fn new() -> Sim {
+        Sim::with_learning(false)
+    }
+
+    fn with_learning(learning: bool) -> Sim {
         let settings = Settings {
-            learning: false,
+            learning,
             ..Settings::default()
         };
         let data = Data {
@@ -86,6 +90,7 @@ impl Sim {
             autoreplace: Vec::new(),
             learned: Vec::new(),
             app_prior: Vec::new(),
+            stats: Vec::new(),
             warnings: Vec::new(),
         };
         let user = Box::new(UserData::from_data(&data));
@@ -424,6 +429,36 @@ fn run(
     r
 }
 
+/// Task 28: learning on, the user undoes every broken word and converts every missed one
+/// right after its Space. (broken, missed) per pass over `data`, the same each pass.
+fn adaptive(data: &[Vec<Word>], passes: usize) -> (Vec<(u32, u32)>, Sim) {
+    let mut sim = Sim::with_learning(true);
+    let mut out = Vec::new();
+    for _ in 0..passes {
+        let mut rng = 3;
+        let (mut broken, mut missed) = (0, 0);
+        for words in data {
+            sim.start(words[0].lang);
+            for (i, w) in words.iter().enumerate() {
+                if i > 0 && w.lang != words[i - 1].lang && chance(&mut rng, MANUAL_SWITCH) {
+                    sim.layout = w.lang;
+                }
+                let wrong = sim.layout != w.lang
+                    && sim.km.convert(&w.text, w.lang, other(w.lang)) != w.text;
+                w.text.chars().for_each(|c| sim.typ(c, w.lang));
+                sim.press(SPACE, false);
+                let shown = sim.screen.trim_end_matches(' ').rsplit(' ').next();
+                if shown != Some(w.text.as_str()) {
+                    *if wrong { &mut missed } else { &mut broken } += 1;
+                    sim.convert();
+                }
+            }
+        }
+        out.push((broken, missed));
+    }
+    (out, sim)
+}
+
 #[test]
 fn eval_engine() {
     let t0 = Instant::now();
@@ -514,6 +549,16 @@ fn eval_engine() {
             println!("  {m}");
         }
     }
+    let (passes, learned) = adaptive(&mixed(), 5);
+    for (i, (b, m)) in passes.iter().enumerate() {
+        println!("adaptive pass {}: broken {b}, missed {m}", i + 1);
+    }
+    let shift = [(Lang::En, Lang::Ru), (Lang::Ru, Lang::En)]
+        .map(|(a, b)| learned.engine.user().margin_adj(a, b));
+    println!(
+        "adaptive shift en->ru {:+.2}, ru->en {:+.2}",
+        shift[0], shift[1]
+    );
     println!("total {:.1} s", t0.elapsed().as_secs_f64());
 
     // Baseline values are rounded to 4 places: allow half a unit of the last place.
@@ -532,6 +577,11 @@ fn eval_engine() {
             assert!(t.broken <= max, "{name} {slice}: {} broken", t.broken);
         }
     }
+    // Task 28: corrections teach; the shift stays in bounds. Pass 2 breaks `мы` -> `vs` (`VS` was
+    // converted by hand in pass 1) until undos teach `мы`: wave-1 learning, not the shift.
+    let (first, last) = (passes[0], passes[passes.len() - 1]);
+    assert!(last.0 * 10 <= first.0 * 7 && last.1 < first.1, "{passes:?}");
+    assert!(shift.iter().all(|s| s.abs() <= 0.3 + 1e-6), "{shift:?}");
 }
 
 mod sim {

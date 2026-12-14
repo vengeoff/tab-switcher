@@ -12,6 +12,7 @@ fn empty() -> Data {
         autoreplace: vec![],
         learned: vec![],
         app_prior: vec![],
+        stats: vec![],
         warnings: vec![],
     }
 }
@@ -448,4 +449,110 @@ fn import_merge_replace_and_export_roundtrip() {
         assert!(r.errors.is_empty(), "{kind:?}: {:?}", r.errors);
         assert_eq!(v.export(kind), text, "{kind:?}");
     }
+}
+
+/// `n` events of one kind for the pair EN -> RU.
+fn events(u: &mut UserData, s: Stat, n: u32) {
+    (0..n).for_each(|_| u.count(En, Ru, s));
+}
+
+fn stats(u: &UserData) -> io::PairStats {
+    out(u)
+        .stats
+        .into_iter()
+        .find(|r| (r.0, r.1) == (En, Ru))
+        .unwrap()
+        .2
+}
+
+#[test]
+fn adaptive_shift_rises_on_undos_bounded() {
+    let mut u = user();
+    // A single undo changes nothing: too few switches.
+    events(&mut u, Stat::Switch, 1);
+    events(&mut u, Stat::Undo, 1);
+    assert_eq!(u.margin_adj(En, Ru), 0.0);
+    // 2 undos in 50 switches (4% > 2%): one step up, only for this direction.
+    events(&mut u, Stat::Undo, 1);
+    events(&mut u, Stat::Switch, 49);
+    assert!((u.margin_adj(En, Ru) - ADAPT_STEP).abs() < 1e-6);
+    assert_eq!(u.margin_adj(Ru, En), 0.0);
+    // Undo after undo never goes past the bound.
+    for _ in 0..20 {
+        events(&mut u, Stat::Undo, 5);
+        events(&mut u, Stat::Switch, 50);
+    }
+    // Decay steps back from the bound every DECAY_AT switches.
+    let s = u.margin_adj(En, Ru);
+    assert!(
+        (ADAPT_MAX - ADAPT_STEP - 1e-6..=ADAPT_MAX).contains(&s),
+        "{s}"
+    );
+}
+
+#[test]
+fn adaptive_shift_falls_on_misses_bounded() {
+    let mut u = user();
+    // 5 of 50 by hand (10%) is not over the bar; 10 of 50 is.
+    events(&mut u, Stat::Switch, 45);
+    events(&mut u, Stat::Manual, 5);
+    assert_eq!(u.margin_adj(En, Ru), 0.0);
+    events(&mut u, Stat::Switch, 40);
+    events(&mut u, Stat::Manual, 10);
+    assert!((u.margin_adj(En, Ru) + ADAPT_STEP).abs() < 1e-6);
+    // An undo rate of 0.5% or more stops the fall.
+    events(&mut u, Stat::Undo, 1);
+    events(&mut u, Stat::Switch, 40);
+    events(&mut u, Stat::Manual, 10);
+    assert!((u.margin_adj(En, Ru) + ADAPT_STEP).abs() < 1e-6);
+    for _ in 0..20 {
+        events(&mut u, Stat::Manual, 50);
+    }
+    let s = u.margin_adj(En, Ru);
+    assert!(
+        (-ADAPT_MAX..=-ADAPT_MAX + ADAPT_STEP + 1e-6).contains(&s),
+        "{s}"
+    );
+}
+
+#[test]
+fn adaptive_counts_decay_and_shift_steps_back() {
+    let mut u = user();
+    for _ in 0..8 {
+        events(&mut u, Stat::Undo, 2);
+        events(&mut u, Stat::Switch, 50);
+    }
+    let before = stats(&u);
+    assert_eq!((before.switches, before.undos), (400, 16));
+    events(&mut u, Stat::Switch, 1);
+    let p = stats(&u);
+    assert_eq!((p.switches, p.undos, p.manual), (200, 8, 0));
+    assert!(
+        (p.shift - (before.shift - ADAPT_STEP)).abs() < 1e-6,
+        "{p:?}"
+    );
+}
+
+#[test]
+fn adaptive_off_without_learning_and_cleared_with_it() {
+    let mut u = user();
+    events(&mut u, Stat::Manual, 50);
+    assert!(u.margin_adj(En, Ru) < 0.0);
+    // Saved and loaded; an out-of-range shift from disk is clamped.
+    let mut d = out(&u);
+    assert_eq!(
+        UserData::from_data(&d).margin_adj(En, Ru),
+        u.margin_adj(En, Ru)
+    );
+    d.stats[0].2.shift = -9.0;
+    assert_eq!(UserData::from_data(&d).margin_adj(En, Ru), -ADAPT_MAX);
+    u.set_learning(false);
+    assert_eq!(u.margin_adj(En, Ru), 0.0);
+    events(&mut u, Stat::Manual, 50);
+    u.set_learning(true);
+    assert_eq!(stats(&u).manual, 50);
+    u.take_dirty();
+    u.clear_learned();
+    assert!(u.take_dirty() && out(&u).stats.is_empty());
+    assert_eq!(u.margin_adj(En, Ru), 0.0);
 }

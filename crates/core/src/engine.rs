@@ -25,6 +25,17 @@ pub enum Action {
     },
 }
 
+/// A correction counted for the adaptive thresholds (Task 28).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stat {
+    /// An automatic switch.
+    Switch,
+    /// An automatic switch undone right away.
+    Undo,
+    /// A kept word converted by hand.
+    Manual,
+}
+
 /// Learning hooks; implemented by learn::UserData in Task 7.
 pub trait LearnSink {
     fn undo(&mut self, typed_lower: &str, lang: Lang);
@@ -33,6 +44,8 @@ pub trait LearnSink {
     /// Lookup is case-insensitive: the engine passes the typed text as-is, so implementers
     /// must lowercase `word` before matching against the (lowercase) stored keys.
     fn autoreplace(&self, word: &str) -> Option<String>;
+    /// One correction of the layout pair `from` -> `to`.
+    fn count(&mut self, _from: Lang, _to: Lang, _s: Stat) {}
 }
 
 pub trait UserState: Evidence + LearnSink + Send {}
@@ -405,6 +418,11 @@ impl Engine {
             }
         };
         let delete = w.len() + tail.as_ref().map_or(0, |t| t.chars().count());
+        match undo {
+            Some((l, _)) => self.user.count(l, w.lang, Stat::Undo),
+            None if !cycle && !w.switched => self.user.count(w.lang, to, Stat::Manual),
+            None => {}
+        }
         w.flip(&self.keymap, to);
         w.switched = true;
         if let (Some(t), Some((_, Some(b)))) = (tail.as_mut(), undo) {
@@ -451,6 +469,11 @@ impl Engine {
         before.reading(&self.keymap, to, &mut r);
         self.detector
             .retro(&before.typed, lang, &r, to, &*self.user)
+    }
+
+    /// The user data the engine learns into and reads from.
+    pub fn user(&self) -> &dyn UserState {
+        &*self.user
     }
 
     /// Per-event delay for the synthetic events of an action in `app`.
@@ -510,6 +533,7 @@ impl Engine {
             self.pending = None;
         }
         self.undo = Some((self.cur.lang, None));
+        self.user.count(self.cur.lang, to, Stat::Switch);
         self.cur.flip(&self.keymap, to);
         self.cur.switched = true;
         // The triggering key is re-posted, so it is not part of the insert.
@@ -588,6 +612,7 @@ impl Engine {
         let delete = w.len();
         let (tail, action) = if let Some(to) = to {
             self.undo = Some((w.lang, Some(here)));
+            self.user.count(w.lang, to, Stat::Switch);
             w.flip(&self.keymap, to);
             w.switched = true;
             let there = whitespace(key.0)
@@ -636,6 +661,8 @@ mod tests {
         learned: Vec<(&'static str, Lang)>,
         ar: Vec<(&'static str, &'static str)>,
         log: Arc<Mutex<Vec<String>>>,
+        /// `count` calls, apart from `log`.
+        counts: Arc<Mutex<Vec<(Lang, Lang, Stat)>>>,
     }
 
     impl Evidence for Stub {
@@ -672,6 +699,9 @@ mod tests {
                 .iter()
                 .find(|(f, _)| *f == w)
                 .map(|(_, t)| t.to_string())
+        }
+        fn count(&mut self, from: Lang, to: Lang, s: Stat) {
+            self.counts.lock().unwrap().push((from, to, s));
         }
     }
 
@@ -1035,6 +1065,33 @@ mod tests {
         // Only the fresh word is converted, not the stale `ghb`.
         assert_eq!(s.typ("dtn", En), none(3));
         assert_eq!(s.convert(), rep(3, "вет", Some(Ru), false));
+    }
+
+    #[test]
+    fn corrections_are_counted_per_pair() {
+        let stub = Stub::default();
+        let counts = stub.counts.clone();
+        let mut s = Sim::new(|s| s.early_switch = false, stub);
+        s.typ("ghbdtn ", En);
+        s.convert();
+        // Kept, converted by hand, then cycled back.
+        s.typ("hello ", En);
+        s.convert();
+        s.convert();
+        // Early switch.
+        s.e.set_settings(Settings::default());
+        s.layout = Ru;
+        s.typ("руддщ", Ru);
+        use Stat::*;
+        assert_eq!(
+            *counts.lock().unwrap(),
+            [
+                (En, Ru, Switch),
+                (En, Ru, Undo),
+                (En, Ru, Manual),
+                (Ru, En, Switch)
+            ]
+        );
     }
 
     #[test]

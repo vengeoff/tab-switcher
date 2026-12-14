@@ -30,7 +30,8 @@ struct LearnedView: View {
             HStack {
                 Button("Забыть", action: forget).disabled(selection.isEmpty)
                 Spacer()
-                Button("Очистить всё…") { confirmClear = true }.disabled(items.isEmpty)
+                // Enabled with no words too: it also resets the adaptive thresholds.
+                Button("Очистить всё…") { confirmClear = true }
             }
             if let error { ErrorText(error) }
         }
@@ -42,7 +43,7 @@ struct LearnedView: View {
                 reload()
             }
         } message: {
-            Text("Будут удалены все выученные слова (\(items.count)). Отменить это нельзя.")
+            Text("Будут удалены все выученные слова (\(items.count)) и статистика отмен, по которой подстраивается чувствительность. Отменить это нельзя.")
         }
     }
 

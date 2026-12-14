@@ -1,7 +1,7 @@
 //! Self-learning user data: exceptions, autoreplace, learned words, per-app language prior.
 
 use crate::detect::{Detector, Evidence, LEARNED_K};
-use crate::engine::LearnSink;
+use crate::engine::{LearnSink, Stat};
 use crate::io;
 use crate::layout::Lang;
 use crate::store::Data;
@@ -13,6 +13,18 @@ pub const LEARNED_CAP: usize = 50_000;
 const PENDING_CAP: usize = 10_000;
 const MIN_CHARS: usize = 2;
 const MAX_CHARS: usize = 24;
+/// Adaptive thresholds (Task 28): the margin shift of a layout pair moves by ADAPT_STEP, once per
+/// ADAPT_EVERY switches and manual conversions, within ±ADAPT_MAX. Up when over UNDO_HIGH of at
+/// least ADAPT_EVERY switches were undone; down when under UNDO_LOW were undone and over MISS_HIGH
+/// of the corrections were by hand. Past DECAY_AT switches (or manual conversions) the counts halve
+/// and the shift steps back toward 0, so old habits fade.
+const ADAPT_STEP: f32 = 0.05;
+const ADAPT_MAX: f32 = 0.3;
+const ADAPT_EVERY: u32 = 50;
+const UNDO_HIGH: f32 = 0.02;
+const UNDO_LOW: f32 = 0.005;
+const MISS_HIGH: f32 = 0.1;
+const DECAY_AT: u32 = 400;
 
 pub struct UserData {
     exceptions: BTreeSet<String>,
@@ -22,6 +34,8 @@ pub struct UserData {
     pending: Vec<HashMap<String, u32>>,
     /// Accepted words per language (indexed by `Lang as usize`).
     app_prior: HashMap<String, Vec<u32>>,
+    /// Adaptive thresholds per layout pair (from, to).
+    stats: HashMap<(Lang, Lang), io::PairStats>,
     learning: bool,
     dirty: bool,
     dict: Detector,
@@ -30,6 +44,19 @@ pub struct UserData {
 /// Privacy filter for anything persisted: bounded length, letters of `lang` only.
 fn storable(w: &str, lang: Lang) -> bool {
     (MIN_CHARS..=MAX_CHARS).contains(&w.chars().count()) && w.chars().all(|c| lang.is_letter(c))
+}
+
+/// One step of the adaptive margin shift (see ADAPT_STEP).
+fn adapt(p: &mut io::PairStats) {
+    let rate = |a: u32, b: u32| if b == 0 { 0.0 } else { a as f32 / b as f32 };
+    let undo = rate(p.undos, p.switches);
+    let miss = rate(p.manual, p.switches.saturating_add(p.manual));
+    if p.switches >= ADAPT_EVERY && undo > UNDO_HIGH {
+        p.shift += ADAPT_STEP;
+    } else if undo < UNDO_LOW && miss > MISS_HIGH {
+        p.shift -= ADAPT_STEP;
+    }
+    p.shift = p.shift.clamp(-ADAPT_MAX, ADAPT_MAX);
 }
 
 fn ix(l: Lang) -> usize {
@@ -102,6 +129,14 @@ impl UserData {
             learned: per_lang(),
             pending: per_lang(),
             app_prior: HashMap::new(),
+            stats: d
+                .stats
+                .iter()
+                .map(|&(a, b, p)| {
+                    let shift = p.shift.clamp(-ADAPT_MAX, ADAPT_MAX);
+                    ((a, b), io::PairStats { shift, ..p })
+                })
+                .collect(),
             learning: d.settings.learning,
             dirty: false,
             dict: Detector::embedded(Lang::ALL),
@@ -141,6 +176,7 @@ impl UserData {
                     .map(move |&l| (a.clone(), l, v[ix(l)]))
             })
             .collect();
+        d.stats = self.stats.iter().map(|(&(a, b), &p)| (a, b, p)).collect();
     }
 
     pub fn take_dirty(&mut self) -> bool {
@@ -185,9 +221,12 @@ impl UserData {
         self.dirty |= self.learned[ix(lang)].remove(&w).is_some();
     }
 
+    /// Also resets the adaptive thresholds.
     pub fn clear_learned(&mut self) {
         self.pending.iter_mut().for_each(HashMap::clear);
         self.dirty |= self.learned_len() > 0;
+        self.dirty |= !self.stats.is_empty();
+        self.stats.clear();
         self.learned.iter_mut().for_each(HashMap::clear);
     }
 
@@ -353,6 +392,13 @@ impl Evidence for UserData {
             .next()
             .is_some_and(|e| e.starts_with(p))
     }
+
+    fn margin_adj(&self, from: Lang, to: Lang) -> f32 {
+        if !self.learning {
+            return 0.0;
+        }
+        self.stats.get(&(from, to)).map_or(0.0, |p| p.shift)
+    }
 }
 
 impl LearnSink for UserData {
@@ -403,6 +449,30 @@ impl LearnSink for UserData {
 
     fn autoreplace(&self, w: &str) -> Option<String> {
         self.autoreplace.get(&w.to_lowercase()).cloned()
+    }
+
+    fn count(&mut self, from: Lang, to: Lang, s: Stat) {
+        if !self.learning {
+            return;
+        }
+        let p = self.stats.entry((from, to)).or_default();
+        match s {
+            Stat::Switch => p.switches = p.switches.saturating_add(1),
+            Stat::Undo => p.undos = p.undos.saturating_add(1),
+            Stat::Manual => p.manual = p.manual.saturating_add(1),
+        }
+        self.dirty = true;
+        if s != Stat::Undo
+            && p.switches
+                .saturating_add(p.manual)
+                .is_multiple_of(ADAPT_EVERY)
+        {
+            adapt(p);
+        }
+        if p.switches > DECAY_AT || p.manual > DECAY_AT {
+            (p.switches, p.undos, p.manual) = (p.switches / 2, p.undos / 2, p.manual / 2);
+            p.shift -= p.shift.signum() * p.shift.abs().min(ADAPT_STEP);
+        }
     }
 }
 

@@ -262,6 +262,72 @@ pub fn write_app_prior(rows: &[(String, Lang, u32)]) -> String {
     )
 }
 
+/// Corrections of one layout pair (from, to) for the adaptive thresholds (Task 28): counts
+/// only, no words, and the margin shift they produced.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PairStats {
+    /// Automatic switches from -> to.
+    pub switches: u32,
+    /// Of them, undone right away.
+    pub undos: u32,
+    /// Words the user converted from -> to by hand.
+    pub manual: u32,
+    pub shift: f32,
+}
+
+const STATS_HEADER: [&str; 6] = ["from", "to", "switches", "undos", "manual", "shift"];
+
+/// `stats.csv`: `from,to,switches,undos,manual,shift`. The shift must be finite; its bounds
+/// are the caller's (`learn`).
+pub fn read_stats(text: &str) -> (Vec<(Lang, Lang, PairStats)>, Report) {
+    let mut report = Report::default();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (line, f) in csv_rows(text, &STATS_HEADER, None, &mut report) {
+        let lang = |c: &String| Lang::from_code(&c.to_ascii_lowercase());
+        let parsed = match f.as_slice() {
+            [a, b, s, u, m, x] => (|| {
+                let p = PairStats {
+                    switches: s.parse().ok()?,
+                    undos: u.parse().ok()?,
+                    manual: m.parse().ok()?,
+                    shift: x.parse().ok().filter(|x: &f32| x.is_finite())?,
+                };
+                Some((lang(a)?, lang(b)?, p))
+            })(),
+            _ => None,
+        };
+        match parsed {
+            None => report
+                .errors
+                .push((line, format!("expected {}", STATS_HEADER.join(",")))),
+            Some(row) if seen.insert((row.0, row.1)) => out.push(row),
+            Some(_) => report.duplicates += 1,
+        }
+    }
+    (out, report)
+}
+
+pub fn write_stats(rows: &[(Lang, Lang, PairStats)]) -> String {
+    let mut r = rows.to_vec();
+    r.sort_by_key(|&(a, b, _)| (a.code(), b.code()));
+    write_csv(
+        &STATS_HEADER,
+        r.into_iter()
+            .map(|(a, b, p)| {
+                vec![
+                    a.code().into(),
+                    b.code().into(),
+                    p.switches.to_string(),
+                    p.undos.to_string(),
+                    p.manual.to_string(),
+                    p.shift.to_string(),
+                ]
+            })
+            .collect(),
+    )
+}
+
 /// Adds items whose key is not present yet. An existing key keeps its current value and
 /// counts as a duplicate (also for repeated keys inside `new`). `Replace` clears `into` first.
 pub fn merge<T: Clone + PartialEq>(
@@ -392,6 +458,33 @@ mod tests {
         let (v, r) = read_app_prior("app,lang,count\ncom.a,EN,1\ncom.a,zz,4\n");
         assert_eq!(v, vec![(s("com.a"), En, 1)]);
         assert_eq!(r.errors, vec![(3, s("expected app,lang,count"))]);
+    }
+
+    #[test]
+    fn stats_rules_and_roundtrip() {
+        use Lang::*;
+        let text = "from,to,switches,undos,manual,shift\nru,en,60,2,1,0.05\nEN,ru,1,0,0,-0.3\n\
+                    en,ru,9,9,9,0\nen,zz,1,0,0,0\nen,ru,1,0,0\nru,en,1,1,1,NaN\nen,en,-1,0,0,0\n";
+        let (v, r) = read_stats(text);
+        let p = |switches, undos, manual, shift| PairStats {
+            switches,
+            undos,
+            manual,
+            shift,
+        };
+        assert_eq!(
+            v,
+            vec![(Ru, En, p(60, 2, 1, 0.05)), (En, Ru, p(1, 0, 0, -0.3))]
+        );
+        assert_eq!(r.duplicates, 1);
+        let lines: Vec<usize> = r.errors.iter().map(|e| e.0).collect();
+        assert_eq!(lines, vec![5, 6, 7, 8]);
+        let out = write_stats(&v);
+        assert_eq!(
+            out,
+            "from,to,switches,undos,manual,shift\nen,ru,1,0,0,-0.3\nru,en,60,2,1,0.05\n"
+        );
+        assert_eq!(write_stats(&read_stats(&out).0), out);
     }
 
     #[test]

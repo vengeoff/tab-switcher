@@ -175,6 +175,10 @@ pub trait Evidence {
     fn is_exception_prefix(&self, _prefix_lower: &str) -> bool {
         false
     }
+    /// Learned shift of the margin for switching `from` -> `to` (Task 28): positive is stricter.
+    fn margin_adj(&self, _from: Lang, _to: Lang) -> f32 {
+        0.0
+    }
 }
 
 pub const LEARNED_K: u32 = 4;
@@ -468,7 +472,8 @@ impl Detector {
             - STRAY * tn.saturating_sub(on) as f32;
         let stray_t = STRAY * on.saturating_sub(tn) as f32;
         let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang)
-            + if ctx.strict { STRICT_BIAS } else { 0.0 };
+            + if ctx.strict { STRICT_BIAS } else { 0.0 }
+            + ev.margin_adj(typed_lang, other_lang);
         let wins = |st: f32| so >= MIN_OTHER && so - st > m;
         // Switch only if `so` beats both typed scores; the typed typo search runs only then.
         if wins(self.score_clean(&t, t_ok, typed_lang) - stray_t)
