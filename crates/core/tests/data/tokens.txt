@@ -1,0 +1,337 @@
+https://github.com/rust-lang/rust/issues/12345
+https://example.com/api/v2/users?id=42&sort=desc
+http://localhost:8080/health
+http://127.0.0.1:3000/login
+https://docs.rs/serde/latest/serde/
+https://crates.io/crates/fst
+https://en.wikipedia.org/wiki/Keyboard_layout
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+https://t.me/example_channel
+https://news.ycombinator.com/item?id=38012345
+https://stackoverflow.com/questions/1234567/how-to-parse-json
+https://gitlab.com/group/project/-/merge_requests/17
+https://developer.apple.com/documentation/appkit
+https://yandex.ru/search/?text=rust
+https://mail.google.com/mail/u/0/#inbox
+https://figma.com/file/AbC123xYz/Design?node-id=1-2
+ftp://files.example.org/pub/readme.txt
+www.example.com
+example.org/path/to/page.html
+github.com/torvalds/linux
+s3://my-bucket/logs/2026/12/14/
+ssh://git@github.com:22/user/repo.git
+git@github.com:user/repo.git
+file:///Users/test/Documents/notes.md
+redis://localhost:6379/0
+postgres://user:secret@db.example.com:5432/app
+mongodb+srv://cluster0.example.mongodb.net/test
+ws://localhost:9000/socket
+user@example.com
+john.doe@example.org
+support+tickets@example.net
+admin@localhost
+noreply@github.com
+first_last@mail.example.co.uk
+test123@test.io
+dev-team@company.example
+/usr/local/bin/cargo
+/etc/nginx/nginx.conf
+/var/log/system.log
+~/Library/Application\ Support/
+~/.config/nvim/init.lua
+~/.zshrc
+./target/release/build-models
+../src/main.rs
+src/lib.rs
+crates/core/src/engine.rs
+app/Sources/App.swift
+C:\Users\Public\Documents
+C:\Windows\System32\drivers\etc\hosts
+%APPDATA%\TabSwitcher\settings.toml
+node_modules/.bin/tsc
+package.json
+Cargo.toml
+Cargo.lock
+.gitignore
+.env.local
+Dockerfile
+docker-compose.yml
+README.md
+CHANGELOG.md
+index.html
+style.css
+main.py
+test_utils.py
+setup.cfg
+tsconfig.json
+webpack.config.js
+.github/workflows/ci.yml
+user_id
+created_at
+updated_at
+is_active
+max_retry_count
+snake_case_name
+get_user_by_id
+parse_args
+read_to_string
+from_utf8_lossy
+key_for
+on_convert_last
+__init__
+__name__
+_private_field
+MAX_BUFFER_SIZE
+DEFAULT_TIMEOUT_MS
+API_KEY
+NODE_ENV
+RUST_LOG
+camelCase
+getUserById
+setState
+useEffect
+onClick
+addEventListener
+querySelectorAll
+innerHTML
+toString
+fetchData
+isLoading
+handleSubmit
+PascalCase
+UserService
+HttpClient
+NSWindowController
+UIViewController
+CGEventTap
+TISInputSource
+KeyboardEvent
+HashMap
+BTreeMap
+ArrayList
+IOException
+JSONParser
+XMLHttpRequest
+iPhone
+macOS
+iOS
+WebKit
+GitHub
+GitLab
+PostgreSQL
+JavaScript
+TypeScript
+YouTube
+LinkedIn
+OAuth2
+IPv6
+UTF-8
+x86_64
+aarch64-apple-darwin
+x86_64-pc-windows-msvc
+v1.0.0
+v2.3.14
+1.85.0
+0.4.1-beta.2
+3.12.1
+v18.17.0
+2.0.0-rc.1
+1.2.3+build.45
+^1.4.0
+~0.8
+>=1.70
+version = "0.1.0"
+edition = "2024"
+serde = { version = "1", features = ["derive"] }
+f7fe441
+12da4d8
+1a19d72
+a94a8fe5ccb19ba61c4c0873d391e987982fbbd3
+d41d8cd98f00b204e9800998ecf8427e
+e3b0c44298fc1c149afbf4c8996fb924
+550e8400-e29b-41d4-a716-446655440000
+0x7AB5_1C4E
+0xFF
+0b1010
+#ff6600
+#1e1e2e
+rgba(0, 0, 0, 0.5)
+192.168.1.1
+10.0.0.254
+255.255.255.0
+::1
+fe80::1ff:fe23:4567:890a
+8.8.8.8:53
+2026-12-14
+2026-12-14T10:30:00Z
+14.12.2026
+23:59:59
+12:00
+1e-9
+3.14159
+-42
++7
+100%
+$19.99
+50ms
+4.5us
+28MB
+1080p
+4K
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+cargo build --release -p tabswitcher-core
+git push origin dev
+git commit -m "fix: typo"
+git checkout -b feature/login
+git rebase -i HEAD~3
+git log --oneline -5
+git diff --stat
+npm install --save-dev typescript
+npm run build
+yarn add react
+pnpm dev
+pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+brew install ripgrep
+sudo apt-get update
+docker run -it --rm ubuntu:22.04 bash
+docker build -t app:latest .
+kubectl get pods -n kube-system
+ssh user@192.168.1.10 -p 2222
+ls -la
+cd ~/Documents
+mkdir -p build/out
+rm -rf node_modules
+chmod +x run.sh
+grep -rn "TODO" src/
+curl -fsSL https://example.com/install.sh | sh
+tail -f /var/log/app.log
+echo $PATH
+export RUST_BACKTRACE=1
+make -j8
+xcodebuild -scheme App build
+swift build -c release
+go mod tidy
+go run main.go
+let x = 5;
+let mut v = Vec::new();
+fn main() {
+println!("{}", x);
+if a == b {
+} else {
+return Ok(());
+use std::collections::HashMap;
+impl Default for Settings {
+#[derive(Debug, Clone)]
+pub struct Engine {
+match lang {
+Some(x) => x,
+None => 0,
+self.cur.typed.push(c);
+let s: &str = "hello";
+const MAX: usize = 1024;
+assert_eq!(a, b);
+v.iter().map(|x| x * 2).collect::<Vec<_>>()
+async fn fetch() -> Result<String, Error> {
+import React from 'react';
+import { useState } from "react";
+const [count, setCount] = useState(0);
+export default App;
+function add(a, b) { return a + b; }
+console.log("done");
+document.getElementById("app")
+arr.filter(x => x > 0)
+for (let i = 0; i < n; i++) {
+def main():
+if __name__ == "__main__":
+print(f"value: {x}")
+self.assertEqual(a, b)
+import numpy as np
+df = pd.read_csv("data.csv")
+return None
+class User(Base):
+#include <stdio.h>
+int main(int argc, char **argv) {
+printf("%d\n", n);
+std::vector<int> v;
+public static void main(String[] args) {
+System.out.println("hi");
+func viewDidLoad() {
+@State private var isOn = false
+guard let url = URL(string: s) else { return }
+SELECT * FROM users WHERE id = 1;
+INSERT INTO logs (msg) VALUES ('ok');
+UPDATE users SET name = 'x' WHERE id = 2;
+CREATE INDEX idx_user_email ON users(email);
+<div class="container">
+<a href="/about">About</a>
+</body>
+{"name": "test", "id": 1}
+key: value
+- name: build
+[package]
+name = "tabswitcher-core"
+<!-- TODO -->
+**bold** and _italic_
+## Installation
+[link](https://example.com)
+`code`
+- [x] done
+> quote
+^[a-z0-9_]+$
+\d{3}-\d{4}
+.*\.rs$
+*.log
+**/*.ts
+${HOME}/bin
+$(pwd)
+@user
+#rust
+#123
+TODO:
+FIXME
+lgtm
+afaik
+wtf
+tbh
+ok
+OK
+CI/CD
+I/O
+A/B
+24/7
+w/o
+e.g.
+i.e.
+etc.
+vs.
+P.S.
+a.m.
+p.m.
+Mr.
+Dr.
+Node.js
+Vue.js
+Next.js
+socket.io
+main.rs
+App.tsx
+index.ts
+lib.rs
+eval.tsv
+img_2026.jpg
+IMG_0042.HEIC
+Screenshot 2026-12-14 at 10.30.00.png
+report_final_v2.pdf
+backup.tar.gz
+data.json
+q3-results.xlsx
+F5
+Ctrl+C
+Cmd+Shift+P
+Alt+Tab
+opt+shift+49
+ctrl+opt+17

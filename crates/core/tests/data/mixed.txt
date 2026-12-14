@@ -1,0 +1,151 @@
+открой/ru PR/en в/ru GitLab/en и/ru посмотри/ru diff/en
+скинь/ru ссылку/ru на/ru Figma/en макет/ru
+у/ru меня/ru упал/ru build/en на/ru CI/en
+давай/ru сделаем/ru rebase/en на/ru main/en
+залей/ru hotfix/en в/ru production/en сегодня/ru
+это/ru баг/ru в/ru Safari/en или/ru в/ru Chrome?/en
+проверь/ru логи/ru в/ru Grafana/en пожалуйста/ru
+я/ru поставил/ru approve/en на/ru твой/ru merge/en request/en
+нужно/ru обновить/ru dependencies/en в/ru package.json/en
+в/ru Slack/en написали,/ru что/ru deploy/en откатили/ru
+запусти/ru cargo/en test/en перед/ru коммитом/ru
+у/ru нас/ru daily/en в/ru 10:30/ru
+перенеси/ru meeting/en на/ru завтра/ru
+скачай/ru последнюю/ru версию/ru Xcode/en
+посмотри/ru issue/en про/ru memory/en leak/en
+кто/ru отвечает/ru за/ru backend?/en
+отправь/ru мне/ru PDF/en с/ru отчётом/ru
+в/ru Notion/en есть/ru чеклист/ru для/ru release/en
+добавь/ru unit/en тесты/ru на/ru parser/en
+это/ru просто/ru feature/en flag,/en ничего/ru страшного/ru
+у/ru клиента/ru старый/ru iPhone/en и/ru iOS/en 15/ru
+поменяй/ru API/en key/en в/ru .env/en файле/ru
+мы/ru используем/ru PostgreSQL/en и/ru Redis/en
+сервер/ru отдаёт/ru 500/ru на/ru /login/en
+напиши/ru README/en для/ru нового/ru модуля/ru
+он/ru работает/ru remote/en из/ru Берлина/ru
+дедлайн/ru по/ru roadmap/en в/ru пятницу/ru
+поставь/ru breakpoint/en и/ru посмотри/ru stack/en trace/en
+открой/ru Terminal/en и/ru набери/ru ls/en
+сделай/ru screenshot/en и/ru кинь/ru в/ru чат/ru
+это/ru legacy/en код,/ru не/ru трогай/ru
+у/ru нас/ru sprint/en review/en через/ru час/ru
+выложи/ru build/en в/ru TestFlight/en
+Docker/en контейнер/ru не/ru стартует/ru
+проверь,/ru работает/ru ли/ru webhook/en
+отключи/ru VPN/en и/ru попробуй/ru снова/ru
+я/ru купил/ru MacBook/en Pro/en на/ru M3/en
+скачал/ru новый/ru альбом/ru на/ru Spotify/en
+посмотри/ru видео/ru на/ru YouTube/en про/ru Rust/en
+закажи/ru пиццу/ru через/ru Delivery/en Club/en
+встретимся/ru в/ru Starbucks/en у/ru метро/ru
+у/ru меня/ru сел/ru AirPods/en
+скинь/ru фотки/ru в/ru Google/en Drive/en
+она/ru работает/ru в/ru Microsoft/en
+я/ru читаю/ru Harry/en Potter/en в/ru оригинале/ru
+поставь/ru лайк/ru в/ru Instagram/en
+давай/ru созвонимся/ru в/ru Zoom/en
+это/ru стоит/ru 20/ru dollars/en
+он/ru сказал/ru okay/en и/ru ушёл/ru
+мой/ru любимый/ru фильм/ru The/en Matrix/en
+мне/ru нравится/ru Pink/en Floyd/en
+подпишись/ru на/ru newsletter/en
+напомни/ru про/ru standup/en
+please/en пришли/ru мне/ru invoice/en
+the/en meeting/en перенесли/ru на/ru понедельник/ru
+I/en think/en это/ru хорошая/ru идея/ru
+let's/en обсудим/ru это/ru завтра/ru
+thanks,/en всё/ru получил/ru
+sorry,/en я/ru опоздаю/ru минут/ru на/ru 10/ru
+check/en the/en logs,/en там/ru ошибка/ru
+deploy/en прошёл,/ru всё/ru зелёное/ru
+can/en you/en review/en мой/ru PR?/en
+it's/en a/en bug/en в/ru парсере/ru
+we/en need/en больше/ru тестов/ru
+the/en build/en is/en broken,/en кто/ru сломал?/ru
+just/en do/en it,/en потом/ru разберёмся/ru
+see/en you/en завтра/ru в/ru офисе/ru
+привет,/ru how/en are/en you?/en
+спасибо,/ru see/en you/en later/en
+слушай,/ru what/en time/en is/en it?/en
+ок,/ru I'll/en send/en it/en tonight/en
+да,/ru it/en works/en now/en
+нет,/ru the/en tests/en still/en fail/en
+кстати,/ru did/en you/en see/en the/en email?/en
+короче,/ru we/en ship/en on/en Monday/en
+в/ru общем,/ru it's/en done/en
+слушай,/ru can/en you/en help/en me?/en
+вот/ru link/en на/ru документацию/ru
+открой/ru Settings/en и/ru включи/ru Dark/en Mode/en
+нажми/ru Cmd+Shift+P/en в/ru VS/en Code/en
+выбери/ru File/en потом/ru Save/en As/en
+в/ru Preferences/en есть/ru вкладка/ru Keyboard/en
+включи/ru Accessibility/en в/ru System/en Settings/en
+скачай/ru Tab/en Switcher/en с/ru GitHub/en
+проект/ru написан/ru на/ru Rust/en и/ru Swift/en
+используй/ru useEffect/en вместо/ru componentDidMount/en
+функция/ru parse_args/en возвращает/ru Result/en
+переменная/ru user_id/en может/ru быть/ru null/en
+метод/ru getUserById/en кидает/ru exception/en
+класс/ru HttpClient/en устарел/ru
+в/ru Cargo.toml/en поменяй/ru версию/ru на/ru 0.2.0/en
+коммит/ru f7fe441/en сломал/ru тесты/ru
+открой/ru https://example.com/docs/en и/ru почитай/ru
+напиши/ru на/ru support@example.com/en
+файл/ru лежит/ru в/ru ~/Downloads/en
+запусти/ru npm/en install/en ещё/ru раз/ru
+это/ru Node.js/en или/ru Deno?/en
+у/ru нас/ru Kubernetes/en в/ru AWS/en
+мы/ru перешли/ru с/ru Jira/en на/ru Linear/en
+ставлю/ru plus/en one/en к/ru этому/ru
+новый/ru design/en system/en уже/ru в/ru Figma/en
+я/ru на/ru call/en до/ru трёх/ru
+у/ru тебя/ru есть/ru access/en к/ru repo?/en
+дай/ru мне/ru read/en access/en
+это/ru breaking/en change,/en нужен/ru major/en
+пишу/ru changelog/en для/ru версии/ru 1.2/en
+у/ru нас/ru code/en freeze/en с/ru четверга/ru
+не/ru забудь/ru про/ru code/en review/en
+backend/en готов,/ru ждём/ru frontend/en
+это/ru edge/en case,/en но/ru его/ru надо/ru обработать/ru
+тест/ru flaky,/en перезапусти/ru
+у/ru меня/ru timeout/en на/ru запросе/ru
+сервис/ru возвращает/ru 404/ru Not/en Found/en
+включи/ru debug/en mode/en и/ru пришли/ru лог/ru
+очисти/ru cache/en и/ru перезагрузи/ru страницу/ru
+это/ru работает/ru только/ru в/ru Firefox/en
+она/ru фронтендер,/ru пишет/ru на/ru React/en
+я/ru смотрю/ru Netflix/en по/ru вечерам/ru
+мы/ru летим/ru в/ru London/en в/ru мае/ru
+забронируй/ru отель/ru на/ru Booking/en
+купи/ru билеты/ru на/ru Aeroflot/en
+он/ru играет/ru в/ru Counter-Strike/en
+скачай/ru Telegram/en Desktop/en
+перешли/ru мне/ru в/ru WhatsApp/en
+давай/ru встретимся/ru после/ru lunch/en
+у/ru меня/ru day/en off/en в/ru пятницу/ru
+он/ru сейчас/ru out/en of/en office/en
+это/ru must/en have/en для/ru разработчика/ru
+полный/ru must/en read,/en рекомендую/ru
+это/ru не/ru best/en practice/en
+вот/ru proof/en of/en concept/en
+сделай/ru quick/en fix/en и/ru закрой/ru тикет/ru
+I/en love/en борщ/ru
+my/en favourite/en word/en is/en спасибо/ru
+he/en said/en привет/ru and/en left/en
+we/en ate/en пельмени/ru for/en dinner/en
+the/en dacha/en is/en near/en Москва/ru
+she/en studies/en at/en МГУ/ru
+order/en the/en блины,/ru they/en are/en great/en
+my/en grandma/en says/en молодец/ru
+the/en word/en тоска/ru has/en no/en translation/en
+Tom/en Hanks/en и/ru Meg/en Ryan/en
+песня/ru Bohemian/en Rhapsody/en
+книга/ru Clean/en Code/en
+игра/ru Minecraft/en
+сериал/ru Breaking/en Bad/en
+Apple/en выпустила/ru новый/ru MacBook/en
+Google/en купил/ru стартап/ru
+Tesla/en снова/ru подешевела/ru
+OpenAI/en выпустили/ru обновление/ru
+пиши/ru мне/ru в/ru Telegram:/en @example/en

@@ -1,0 +1,83 @@
+# Engine eval
+
+Two harnesses measure correction quality:
+
+- `crates/core/tests/eval.rs`: the detector alone, word by word, on `tests/data/eval.tsv`. It asserts precision ≥ 99.5% and recall ≥ 95% for words of 3+ letters.
+- `crates/core/tests/eval_engine.rs` (this file): the whole engine, sentence by sentence, key by key. It sees what the word-level eval cannot: short words, the layout carried from word to word, early switches, URLs and code, typos.
+
+```sh
+cargo test --release -p tabswitcher-core --test eval_engine -- --nocapture
+```
+
+The run prints the table below, on_key p99 per scenario, every broken word and the first 20 missed words per scenario.
+
+## Data
+
+| File | Lines | Source |
+|---|---|---|
+| `sentences-en.txt`, `sentences-ru.txt` | 2 000 each | Tatoeba, CC BY 2.0 FR (`ATTRIBUTION.md`). `tools/build-models/fetch-tatoeba.sh`, then `build-models gen-sentences`: seeded sample of sentences with 3–15 words, every char on a key of that language in the macOS ABC / Russian layouts |
+| `mixed.txt` | 151 | Hand-written RU/EN code-switching, each word tagged: `открой/ru PR/en в/ru GitLab/en` |
+| `tokens.txt` | 337 | Hand-written URLs, e-mails, paths, identifiers, versions, hashes, shell and code lines, abbreviations. All typed in the EN layout and must stay as typed |
+
+## Simulator
+
+`Sim` holds the text field (`screen`), the current layout and an `Engine` with `KeyMap::us_russian()`, the embedded models, default settings and the default exception lists. Learning is off, so a result never depends on the order of the data. The app id is fixed, so the per-app prior is neutral.
+
+To type word `w` of language `L`, the user presses `KeyMap::key_for(L, ch)` for each char, whatever the current layout `X`. `Action::None` puts the key's char in `X` on the screen. `Replace` deletes `delete` chars, inserts `insert`, sets the layout to `switch_to` and, with `repost`, adds the key's char in the new layout. Words are separated by a space; the sentence ends with a space so the last word reaches a boundary. Sentence punctuation is part of the Tatoeba text. Each sentence starts in a fresh field (`on_reset`).
+
+## Scenarios
+
+| Scenario | Data | Start layout | User behaviour |
+|---|---|---|---|
+| `start_right` | sentences + tokens | the sentence language | never switches by hand |
+| `start_wrong` | sentences + tokens | the other layout | never switches by hand: what the engine misses stays wrong for the following words too |
+| `mixed` | `mixed.txt` | the first word's language | before a word whose language differs from the previous word's, switches by hand with probability 0.7 |
+| `typo` | sentences | per sentence, wrong with probability 0.5 | never switches by hand. 3% of words with 3+ letters get one typo: a letter replaced by the letter of an adjacent key in the same row, or dropped. The intended word is the word with the typo |
+
+Random choices use splitmix64 with fixed seeds: every run gives the same counts.
+
+## Metrics
+
+Per intended word, compared with the space-separated word on the final screen:
+
+- `wrong`: typing started in a layout other than the word's language, and the word's keys give different text there (`42`, `-` are never wrong).
+- `fixed`: wrong, and the screen shows the intended word. `missed` = wrong − fixed.
+- `broken`: not wrong, and the screen shows something else.
+- precision = fixed / (fixed + broken), recall = fixed / wrong.
+- `chars_late`: keys pressed in the wrong layout, averaged over fixed words (a boundary switch counts the whole word).
+
+Slices: `len1-2` and `len>=3` (letters in a sentence word, 0–2 or 3+), `tokens` (words of `tokens.txt`), `typo` (words with a typo; they also count in their length slice). `ALL` covers every word of the scenario.
+
+## Baseline (Task 18, 2026-12-14, HEAD f7fe441)
+
+Counts are deterministic. Total run time in `--release`: 0.4 s (M1 Pro); about 3.5 s in a debug `cargo test`.
+
+| scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| start_right | ALL | 26 009 | 1 | 0 | 1 | 3 | 0.0000 | 0.0000 | – |
+| start_right | len1-2 | 5 811 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | len>=3 | 19 574 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | tokens | 624 | 1 | 0 | 1 | 3 | 0.0000 | 0.0000 | – |
+| start_wrong | ALL | 26 009 | 5 374 | 4 197 | 1 177 | 1 | 0.9998 | 0.7810 | 3.61 |
+| start_wrong | len1-2 | 5 811 | 1 584 | 709 | 875 | 0 | 1.0000 | 0.4476 | 2.09 |
+| start_wrong | len>=3 | 19 574 | 3 428 | 3 285 | 143 | 0 | 1.0000 | 0.9583 | 3.89 |
+| start_wrong | tokens | 624 | 362 | 203 | 159 | 1 | 0.9951 | 0.5608 | 4.35 |
+| mixed | ALL | 720 | 79 | 66 | 13 | 0 | 1.0000 | 0.8354 | 4.08 |
+| mixed | len1-2 | 156 | 18 | 8 | 10 | 0 | 1.0000 | 0.4444 | 2.00 |
+| mixed | len>=3 | 564 | 61 | 58 | 3 | 0 | 1.0000 | 0.9508 | 4.36 |
+| typo | ALL | 25 385 | 2 571 | 2 058 | 513 | 13 | 0.9937 | 0.8005 | 3.58 |
+| typo | len1-2 | 5 811 | 818 | 382 | 436 | 0 | 1.0000 | 0.4670 | 2.08 |
+| typo | len>=3 | 19 574 | 1 753 | 1 676 | 77 | 13 | 0.9923 | 0.9561 | 3.93 |
+| typo | typo | 574 | 43 | 32 | 11 | 13 | 0.7111 | 0.7442 | 4.50 |
+
+`on_key` p99: 3.6–6.3 µs per scenario (wall clock around each call, release, noisy; not asserted).
+
+What the baseline shows:
+
+- Typed in the right layout, sentences are never broken. Three tokens are: `OAuth2` becomes `Oauth2` (two-capitals fix), `.github/workflows/ci.yml` becomes `юпшерги/workflows/ci.yml` and `["derive"]` becomes `хЭвукшмуЭъ` (boundary switch). The last one leaves the layout in Russian, so the following `}` is typed wrong and missed.
+- Short words carry most misses: one-letter words (`I`, `A`, `в`, `и`) are never switched by design, and two-letter words switch only to frequent words. Apostrophe words typed in the Russian layout (`won't` → `цщтэе`, `I'd` → `Шэв`) are missed too.
+- A typo in a word typed in the right layout can trigger a switch to junk (`этк` → `'nr`, `Tpm` → `Езь`): 13 broken words, the only precision loss outside tokens.
+
+## Assertions
+
+Task 18 fails the test only when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2` and `len>=3`, and at most `TOKENS_BROKEN` = 3 (the baseline) on `tokens`. From Task 19 on, the test also compares with this baseline: precision ≥ 0.995 and recall ≥ baseline − 0.005, and `TOKENS_BROKEN` goes down to 0 (Global Constraints: `broken = 0` on `tokens`). Two rows miss the precision bar at baseline: `typo` ALL (0.9937, typo-triggered switches) and `start_right` ALL (0 fixed, so any broken token gives 0). Task 19 has to choose which rows the bar applies to.

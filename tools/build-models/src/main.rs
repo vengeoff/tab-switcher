@@ -109,9 +109,15 @@ fn main() {
     {
         return gen_eval::run(corpus, assets, out);
     }
+    if let [_, cmd, tatoeba, out] = &args[..]
+        && cmd == "gen-sentences"
+    {
+        return gen_eval::sentences(tatoeba, out);
+    }
     let [_, corpus, out] = &args[..] else {
         eprintln!("usage: build-models <corpus> <out-dir>");
         eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv>");
+        eprintln!("       build-models gen-sentences <tatoeba-dir> <out-dir>");
         std::process::exit(2);
     };
     fs::create_dir_all(out).unwrap();

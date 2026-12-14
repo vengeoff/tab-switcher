@@ -25,6 +25,11 @@ const DICT_N: usize = 450;
 const HELD_N: usize = 175;
 const DICT_RANKS: std::ops::Range<usize> = 0..100_000;
 const HELD_RANKS: std::ops::Range<usize> = 200_000..300_000;
+const SENTENCES_N: usize = 2_000;
+const SENTENCE_WORDS: std::ops::RangeInclusive<usize> = 3..=15;
+/// Pool cap: later Tatoeba exports add sentences above it, so the sample stays the same
+/// (unless a pooled sentence is edited or deleted).
+const MAX_SENTENCE_ID: u64 = 14_000_000;
 
 /// Names, brands, abbreviations, slang, punctuation inside words, mixed case.
 const HAND: &[(&str, &str, &str)] = &[
@@ -240,4 +245,47 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
     }
     fs::write(out, &tsv).unwrap();
     println!("{} rows -> {out}", tsv.lines().count());
+}
+
+/// `gen-sentences`: `SENTENCES_N` Tatoeba sentences per language for `crates/core/tests/eval_engine.rs`.
+///
+/// Pool: id <= `MAX_SENTENCE_ID`, `SENTENCE_WORDS` words separated by single spaces, every char
+/// on a key of the language in `KeyMap::us_russian()` (drops `«»`, `—`, curly quotes, other
+/// scripts). Seeded shuffle of the pool sorted by id. Line: `id<TAB>sentence`.
+pub fn sentences(tatoeba: &str, out: &str) {
+    let km = KeyMap::us_russian();
+    let mut state = SEED;
+    for (code, file) in [("en", "eng"), ("ru", "rus")] {
+        let l = lang_of(code);
+        let p = Path::new(tatoeba).join(format!("{file}_sentences.tsv"));
+        let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let mut pool: Vec<(u64, &str)> = text
+            .lines()
+            .filter_map(|line| {
+                let mut f = line.splitn(3, '\t');
+                let (id, _, s) = (f.next()?.parse().ok()?, f.next()?, f.next()?);
+                let words = s.split(' ');
+                (id <= MAX_SENTENCE_ID
+                    && SENTENCE_WORDS.contains(&words.clone().count())
+                    && words.clone().all(|w| !w.is_empty())
+                    && s.chars().all(|c| c == ' ' || km.key_for(l, c).is_some()))
+                .then_some((id, s))
+            })
+            .collect();
+        pool.sort_unstable();
+        let mut lines = String::new();
+        for i in shuffled(0..pool.len(), &mut state)
+            .into_iter()
+            .take(SENTENCES_N)
+        {
+            writeln!(lines, "{}\t{}", pool[i].0, pool[i].1).unwrap();
+        }
+        let p = Path::new(out).join(format!("sentences-{code}.txt"));
+        fs::write(&p, lines).unwrap();
+        println!(
+            "{code}: {SENTENCES_N} of {} pooled -> {}",
+            pool.len(),
+            p.display()
+        );
+    }
 }
