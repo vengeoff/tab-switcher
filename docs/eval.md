@@ -80,7 +80,7 @@ What the baseline shows:
 - Short words carry most misses: one-letter words (`I`, `A`, `в`, `и`) are never switched by design, and two-letter words switch only to frequent words. Apostrophe words typed in the Russian layout (`won't` → `цщтэе`, `I'd` → `Шэв`) are missed too.
 - A typo in a word typed in the right layout can trigger a switch to junk (`этк` → `'nr`, `Tpm` → `Езь`): 13 broken words, the only precision loss outside tokens.
 
-## Current (Task 22)
+## Current (Task 23)
 
 | scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -105,6 +105,7 @@ What the baseline shows:
 Changes since the baseline, per task:
 
 - Task 22 (never-convert tokens): `start_right` `tokens` broken 3 → 0, `start_wrong` `tokens` broken 1 → 0 (precision 0.9951 → 1.0000, recall 0.5608 → 0.5623). Sentence slices unchanged. A key that types a glue char (`@ / \ _ = & # % + * ~ | < > ^ $`) in every active layout starts a token: no switch at it and none until the next Space, Tab or Return, except a switch to Latin (`реезыЖ/` is `https:/` typed in the Russian layout). EN `@ & ^ $` do not glue in EN/RU: they are RU `" . , ;`, which end Russian words typed in the wrong layout. Digits and Latin camel case (`getValue`) keep; a dictionary word in brackets or quotes that the other layout reads as letters (`["derive"]`) yields only to a dictionary word; no two-capitals fix with a digit (`OAuth2`).
+- Task 23 (previous-word language as a prior): no row changes. The engine keeps the language of the last finished word of 3+ letters in the field (reset clears it, Return keeps it); `MARGIN` shrinks by `CTX_BIAS` = 0.5 for a reading in that language. Lowering alone changes nothing up to 0.7 and wins one `mixed` word at 0.8: in these scenarios the previous word has already switched the layout, so a reading in its language rarely competes. Raising `MARGIN` for a word typed in the previous word's language (as the brief proposed) was tried at 0.05–0.5: it removes 1–5 broken `typo` words but loses 1–2 `mixed` words typed in the previous word's layout (`PDF`, `it's`, `Kubernetes` after a Russian word), below the `mixed` recall bar, so it is not applied. The expected `start_wrong` gain does not appear: its misses come before the first switch, where there is no context or only a short word kept in the wrong layout.
 
 ## Assertions
 

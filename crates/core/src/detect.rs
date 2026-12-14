@@ -15,6 +15,10 @@ const STRAY: f32 = 1.0;
 const MARGIN: f32 = 0.8;
 /// MARGIN shrinks by APP_BIAS * (P(other | app) - 0.5).
 const APP_BIAS: f32 = 0.5;
+/// MARGIN shrinks by this when the previous word is in the other language. Not raised when it is
+/// in the typed one: every raise tried (0.05-0.5) loses code-switched words typed in the previous
+/// word's layout (`PDF`, `Kubernetes` after a Russian word) in the `mixed` eval.
+const CTX_BIAS: f32 = 0.5;
 /// Several readings would switch: the best one wins only by this much `score` over the next.
 /// Not tuned yet: no shipped language pair shares a script.
 const MULTI_MARGIN: f32 = 0.8;
@@ -160,6 +164,14 @@ fn margin(ev: &dyn Evidence, app: &str, other_lang: Lang) -> f32 {
     MARGIN - APP_BIAS * (ev.app_prior(app, other_lang) - 0.5)
 }
 
+fn ctx_prior(ctx: Ctx, other_lang: Lang) -> f32 {
+    if ctx.prev == Some(other_lang) {
+        CTX_BIAS
+    } else {
+        0.0
+    }
+}
+
 /// Lowercase, strip outer non-letters; false when a non-letter other than `-` (and `'` for EN) is left inside.
 pub(crate) fn clean(word: &str, lang: Lang) -> (String, bool) {
     let lower = word.to_lowercase();
@@ -282,7 +294,9 @@ impl Detector {
     ) -> Option<Lang> {
         let (mut best, mut second, mut n, mut prev_ok) = (None, f32::NEG_INFINITY, 0, false);
         for &(l, o) in cands {
-            if o == typed || self.decide_pair(typed, typed_lang, o, l, ev, app) == Decision::Keep {
+            if o == typed
+                || self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) == Decision::Keep
+            {
                 continue;
             }
             if cands.len() == 1 {
@@ -310,6 +324,7 @@ impl Detector {
     }
 
     /// `typed` in `typed_lang` against one reading `other` in `other_lang`.
+    #[allow(clippy::too_many_arguments)]
     fn decide_pair(
         &self,
         typed: &str,
@@ -318,6 +333,7 @@ impl Detector {
         other_lang: Lang,
         ev: &dyn Evidence,
         app: &str,
+        ctx: Ctx,
     ) -> Decision {
         use Decision::*;
         if code_like(typed, typed_lang) {
@@ -366,7 +382,7 @@ impl Detector {
         }
         let st = self.score_clean(&t, t_ok, typed_lang) - STRAY * on.saturating_sub(tn) as f32;
         let so = self.score_clean(&o, o_ok, other_lang) - STRAY * tn.saturating_sub(on) as f32;
-        if so >= MIN_OTHER && so - st > margin(ev, app, other_lang) {
+        if so >= MIN_OTHER && so - st > margin(ev, app, other_lang) - ctx_prior(ctx, other_lang) {
             Switch
         } else {
             Keep
@@ -473,7 +489,7 @@ mod tests {
     }
 
     fn d(typed: &str, lang: Lang, other: &str) -> Decision {
-        D.decide_pair(typed, lang, other, flip(lang), &NoEv, "")
+        D.decide_pair(typed, lang, other, flip(lang), &NoEv, "", Ctx::default())
     }
 
     #[test]
@@ -488,6 +504,18 @@ mod tests {
     #[test]
     fn digit_keeps() {
         assert_eq!(d("ntcn1", En, "тест1"), Keep);
+    }
+
+    #[test]
+    fn previous_word_in_the_other_language_lowers_the_margin() {
+        let prev = |l| Ctx {
+            prev: Some(l),
+            ..Ctx::default()
+        };
+        let pair = |ctx| D.decide_pair("луфы", Ru, "keas", En, &NoEv, "", ctx);
+        assert_eq!(pair(Ctx::default()), Keep);
+        assert_eq!(pair(prev(En)), Switch);
+        assert_eq!(pair(prev(Ru)), Keep);
     }
 
     #[test]
@@ -533,7 +561,7 @@ mod tests {
             ..Ev::default()
         };
         assert_eq!(
-            D.decide_pair("Ghbdtn", En, "Привет", flip(En), &ev, ""),
+            D.decide_pair("Ghbdtn", En, "Привет", flip(En), &ev, "", Ctx::default()),
             Keep
         );
         let ev = Ev {
@@ -541,7 +569,7 @@ mod tests {
             ..Ev::default()
         };
         assert_eq!(
-            D.decide_pair("ghbdtn", En, "привет", flip(En), &ev, ""),
+            D.decide_pair("ghbdtn", En, "привет", flip(En), &ev, "", Ctx::default()),
             Keep
         );
     }
@@ -553,7 +581,7 @@ mod tests {
             ..Ev::default()
         };
         assert_eq!(
-            D.decide_pair("hello", En, "руддщ", flip(En), &ev, ""),
+            D.decide_pair("hello", En, "руддщ", flip(En), &ev, "", Ctx::default()),
             Switch
         );
     }
@@ -639,8 +667,14 @@ mod tests {
             exc: vec!["dct", "lf"],
             ..Ev::default()
         };
-        assert_eq!(D.decide_pair("dct", En, "все", flip(En), &ev, ""), Keep);
-        assert_eq!(D.decide_pair("lf", En, "да", flip(En), &ev, ""), Keep);
+        assert_eq!(
+            D.decide_pair("dct", En, "все", flip(En), &ev, "", Ctx::default()),
+            Keep
+        );
+        assert_eq!(
+            D.decide_pair("lf", En, "да", flip(En), &ev, "", Ctx::default()),
+            Keep
+        );
     }
 
     #[test]
@@ -679,11 +713,27 @@ mod tests {
         assert!(margin(&to_ru(0.1), "", Ru) > margin(&NoEv, "", Ru));
         // Prior never overrides a clear case.
         assert_eq!(
-            D.decide_pair("hello", En, "руддщ", flip(En), &to_ru(1.0), ""),
+            D.decide_pair(
+                "hello",
+                En,
+                "руддщ",
+                flip(En),
+                &to_ru(1.0),
+                "",
+                Ctx::default()
+            ),
             Keep
         );
         assert_eq!(
-            D.decide_pair("ghbdtn", En, "привет", flip(En), &to_ru(0.0), ""),
+            D.decide_pair(
+                "ghbdtn",
+                En,
+                "привет",
+                flip(En),
+                &to_ru(0.0),
+                "",
+                Ctx::default()
+            ),
             Switch
         );
     }

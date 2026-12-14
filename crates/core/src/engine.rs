@@ -66,6 +66,16 @@ fn token_ok(in_token: bool, to: Lang) -> bool {
     !in_token || to.script() == Script::Latin
 }
 
+/// Shorter words do not set the context: kept in the wrong layout more often than not (`Ш` is `I`).
+const CTX_MIN: usize = 3;
+
+fn ctx(prev: Option<Lang>) -> Ctx {
+    Ctx {
+        prev,
+        ..Ctx::default()
+    }
+}
+
 /// A key as pressed: (keycode, shift, caps lock).
 type Key = (u16, bool, bool);
 
@@ -192,6 +202,9 @@ pub struct Engine {
     pending: Option<(String, Lang, String)>,
     /// Inside a token (a GLUE char since the last Space, Tab or Return): no auto switch.
     in_token: bool,
+    /// Language of the last finished letter word in this field (kept, switched or converted):
+    /// a prior for the next one. Survives Return, cleared by on_reset.
+    ctx: Option<Lang>,
     /// Scratch buffers, one per active layout: the word read in that layout.
     readings: Vec<(Lang, String)>,
 }
@@ -227,6 +240,7 @@ impl Engine {
             cycle: false,
             pending: None,
             in_token: false,
+            ctx: None,
             readings,
         }
     }
@@ -313,6 +327,7 @@ impl Engine {
         self.undo = None;
         self.cycle = false;
         self.in_token = false;
+        self.ctx = None;
     }
 
     /// Converts the current word (or the previous one with its tail): right after an auto
@@ -378,6 +393,7 @@ impl Engine {
         if let Some(t) = tail {
             insert.push_str(t);
             self.pending = None;
+            self.ctx = Some(w.lang);
         }
         self.cycle = true;
         Action::Replace {
@@ -415,7 +431,7 @@ impl Engine {
                     self.cur.lang,
                     &c[..n],
                     &*self.user,
-                    Ctx::default(),
+                    ctx(self.ctx),
                 )
                 .filter(|&l| token_ok(self.in_token, l))
         } else {
@@ -476,7 +492,7 @@ impl Engine {
         let to = if self.settings.auto_switch && !w.switched {
             let (c, n) = cands(w, &self.readings);
             self.detector
-                .decide(&w.typed, w.lang, &c[..n], &*self.user, app, Ctx::default())
+                .decide(&w.typed, w.lang, &c[..n], &*self.user, app, ctx(self.ctx))
                 .filter(|&l| token_ok(self.in_token, l))
         } else {
             None
@@ -504,6 +520,13 @@ impl Engine {
         };
         self.tail.push(tail);
         self.pending = learn_form(&w.typed, w.lang).map(|t| (t, w.lang, app.to_string()));
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.0.chars().count() >= CTX_MIN)
+        {
+            self.ctx = Some(w.lang);
+        }
         if line_break {
             self.prev.clear();
             self.undo = None;
@@ -1039,6 +1062,26 @@ mod tests {
         // No two-capitals fix with a digit or inside a token.
         let mut s = Sim::plain();
         assert_eq!(s.typ("OAuth2 a/HEllo ", En), none(15));
+    }
+
+    #[test]
+    fn previous_word_language_is_a_prior() {
+        // `луфы` is `keas` typed in the Russian layout: kept on its own.
+        let after = |first: &str, reset: bool| {
+            let mut s = Sim::plain();
+            s.typ(first, En);
+            if reset {
+                s.e.on_reset();
+            }
+            s.layout = Ru;
+            s.typ("keas ", En).pop().unwrap()
+        };
+        let switch = rep(4, "keas", Some(En), true);
+        assert_eq!(after("hello ", false), switch);
+        // Return keeps the context, a reset drops it, a short word does not set it.
+        assert_eq!(after("hello\n", false), switch);
+        assert_eq!(after("hello ", true), Action::None);
+        assert_eq!(after("hi ", false), Action::None);
     }
 
     #[test]
