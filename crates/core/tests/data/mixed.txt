@@ -149,3 +149,39 @@ Google/en купил/ru стартап/ru
 Tesla/en снова/ru подешевела/ru
 OpenAI/en выпустили/ru обновление/ru
 пиши/ru мне/ru в/ru Telegram:/en @example/en
+я/ru ем/ru sport/en питание/ru
+по/ru утрам/ru ем/ru fitness/en батончики/ru
+я/ru ем/ru fast/en food/en
+без/ru рук/ru sport/en
+катаюсь/ru без/ru рук/ru online/en
+пара/ru рук/ru sport/en
+фазы/ru лун/ru online/en
+календарь/ru лун/ru sport/en
+our/en dj/en сегодня/ru играет/ru
+dj/en завтра/ru играет/ru
+the/en dj/en вчера/ru опоздал/ru
+hey/en guys/en ребята/ru
+oh/en no/en сегодня/ru
+ok/en '/en привет/ru
+ok/en ;/en привет/ru
+GPT/en видео/ru завтра/ru
+я/ru уже/ru deploy/en сделал/ru
+мы/ru на/ru meeting/en сейчас/ru
+он/ru тут/ru review/en оставил/ru
+ok/en да/ru сделаю/ru
+PR/en от/ru меня/ru
+merge/en в/ru пятницу/ru
+deploy/en на/ru сервер/ru
+моих/ru рук/ru design/en
+нет/ru рук/ru online/en
+от/ru лун/ru design/en
+света/ru лун/ru online/en
+best/en dj/en москвы/ru
+new/en dj/en сегодня/ru
+hmm/en ;/en ладно/ru
+see/en ;/en спасибо/ru
+cool/en dj/en играет/ru
+dj/en сегодня/ru
+культ/ru лун/ru online/en
+сияние/ru лун/ru online/en
+двух/ru лун/ru render/en

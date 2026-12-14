@@ -16,7 +16,7 @@ The run prints the table below, on_key p99 per scenario, every broken word and t
 | File | Lines | Source |
 |---|---|---|
 | `sentences-en.txt`, `sentences-ru.txt` | 2 000 each | Tatoeba, CC BY 2.0 FR (`ATTRIBUTION.md`). `tools/build-models/fetch-tatoeba.sh`, then `build-models gen-sentences`: seeded sample of sentences with 3–15 words, every char on a key of that language in the macOS ABC / Russian layouts |
-| `mixed.txt` | 151 | Hand-written RU/EN code-switching, each word tagged: `открой/ru PR/en в/ru GitLab/en` |
+| `mixed.txt` | 187 | Hand-written RU/EN code-switching, each word tagged: `открой/ru PR/en в/ru GitLab/en`. The last 36 lines put a real short word before a word of the other language (`я/ru ем/ru sport/en`, `our/en dj/en сегодня/ru`, `ok/en ;/en привет/ru`): false retro fixes (Task 24) |
 | `tokens.txt` | 337 | Hand-written URLs, e-mails, paths, identifiers, versions, hashes, shell and code lines, abbreviations. All typed in the EN layout and must stay as typed |
 
 ## Simulator
@@ -80,7 +80,7 @@ What the baseline shows:
 - Short words carry most misses: one-letter words (`I`, `A`, `в`, `и`) are never switched by design, and two-letter words switch only to frequent words. Apostrophe words typed in the Russian layout (`won't` → `цщтэе`, `I'd` → `Шэв`) are missed too.
 - A typo in a word typed in the right layout can trigger a switch to junk (`этк` → `'nr`, `Tpm` → `Езь`): 13 broken words, the only precision loss outside tokens.
 
-## Current (Task 24)
+## Current (Task 24 and its review fixes)
 
 | scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -88,25 +88,25 @@ What the baseline shows:
 | start_right | len1-2 | 5 811 | 0 | 0 | 0 | 0 | – | – | – |
 | start_right | len>=3 | 19 574 | 0 | 0 | 0 | 0 | – | – | – |
 | start_right | tokens | 624 | 0 | 0 | 0 | 0 | – | – | – |
-| start_wrong | ALL | 26 009 | 5 373 | 4 951 | 422 | 0 | 1.0000 | 0.9215 | 3.22 |
-| start_wrong | len1-2 | 5 811 | 1 584 | 1 458 | 126 | 0 | 1.0000 | 0.9205 | 1.55 |
-| start_wrong | len>=3 | 19 574 | 3 428 | 3 290 | 138 | 0 | 1.0000 | 0.9597 | 3.89 |
+| start_wrong | ALL | 26 009 | 5 373 | 4 944 | 429 | 0 | 1.0000 | 0.9202 | 3.22 |
+| start_wrong | len1-2 | 5 811 | 1 584 | 1 455 | 129 | 0 | 1.0000 | 0.9186 | 1.55 |
+| start_wrong | len>=3 | 19 574 | 3 428 | 3 286 | 142 | 0 | 1.0000 | 0.9586 | 3.89 |
 | start_wrong | tokens | 624 | 361 | 203 | 158 | 0 | 1.0000 | 0.5623 | 4.35 |
-| mixed | ALL | 720 | 79 | 66 | 13 | 0 | 1.0000 | 0.8354 | 4.08 |
-| mixed | len1-2 | 156 | 18 | 8 | 10 | 0 | 1.0000 | 0.4444 | 2.00 |
-| mixed | len>=3 | 564 | 61 | 58 | 3 | 0 | 1.0000 | 0.9508 | 4.36 |
-| typo | ALL | 25 385 | 2 571 | 2 426 | 145 | 13 | 0.9947 | 0.9436 | 3.20 |
-| typo | len1-2 | 5 811 | 818 | 749 | 69 | 0 | 1.0000 | 0.9156 | 1.56 |
-| typo | len>=3 | 19 574 | 1 753 | 1 677 | 76 | 13 | 0.9923 | 0.9566 | 3.93 |
+| mixed | ALL | 837 | 91 | 78 | 13 | 0 | 1.0000 | 0.8571 | 4.05 |
+| mixed | len1-2 | 188 | 20 | 10 | 10 | 0 | 1.0000 | 0.5000 | 2.00 |
+| mixed | len>=3 | 649 | 71 | 68 | 3 | 0 | 1.0000 | 0.9577 | 4.35 |
+| typo | ALL | 25 385 | 2 571 | 2 423 | 148 | 13 | 0.9947 | 0.9424 | 3.20 |
+| typo | len1-2 | 5 811 | 818 | 747 | 71 | 0 | 1.0000 | 0.9132 | 1.56 |
+| typo | len>=3 | 19 574 | 1 753 | 1 676 | 77 | 13 | 0.9923 | 0.9561 | 3.93 |
 | typo | typo | 574 | 43 | 32 | 11 | 13 | 0.7111 | 0.7442 | 4.50 |
 
-`on_key` p99: 4.1–5.0 µs per scenario.
+`on_key` p99: 4.2–4.6 µs per scenario.
 
 Changes since the baseline, per task:
 
-- Task 22 (never-convert tokens): `start_right` `tokens` broken 3 → 0, `start_wrong` `tokens` broken 1 → 0 (precision 0.9951 → 1.0000, recall 0.5608 → 0.5623). Sentence slices unchanged. A key that types a glue char (`@ / \ _ = & # % + * ~ | < > ^ $`) in every active layout starts a token: no switch at it and none until the next Space, Tab or Return, except a switch to Latin (`реезыЖ/` is `https:/` typed in the Russian layout). EN `@ & ^ $` do not glue in EN/RU: they are RU `" . , ;`, which end Russian words typed in the wrong layout. Digits and Latin camel case (`getValue`) keep; a dictionary word in brackets or quotes that the other layout reads as letters (`["derive"]`) yields only to a dictionary word; no two-capitals fix with a digit (`OAuth2`).
+- Task 22 (never-convert tokens): `start_right` `tokens` broken 3 → 0, `start_wrong` `tokens` broken 1 → 0 (precision 0.9951 → 1.0000, recall 0.5608 → 0.5623). Sentence slices unchanged. A key that types a glue char (`@ / \ _ = & # % + * ~ | < > ^ $`) in every active layout starts a token: no switch at it and none until the next Space, Tab or Return, except a switch to Latin (`реезыЖ/` is `https:/` typed in the Russian layout). EN `@ & ^ $` do not glue in EN/RU: they are RU `" . , ;`, which end Russian words typed in the wrong layout. On ABC + Russian (mac) the keys that glue are `/ _ = +`: EN `% *` are RU `: ;`, `~` is RU `[`, `#` is `№`, and `\ | < >` are RU letters (`ё Ё Б Ю`). On ABC + Russian–PC they are `_ = + % * \ |`, and `/` does not glue (it is RU `.`). Accepted cost: Russian text written with a slash or underscore in the wrong layout stays as typed (`lf/ytn` for `да/нет`, `b/bkb` for `и/или`, `rv/x` for `км/ч`, `_ghbdtn_`). Backspace over a glue key ends the token. `code_like` keeps a word with a digit or, in Latin only, a lowercase-uppercase-lowercase run (`getValue`, `iPhone`); Cyrillic camel case is an identifier typed in the wrong layout (`гыуУааусе`). Digits and Latin camel case keep; a dictionary word in brackets or quotes that the other layout reads as letters (`["derive"]`) yields only to a dictionary word; no two-capitals fix with a digit (`OAuth2`).
 - Task 23 (previous-word language as a prior): no row changes. The engine keeps the language of the last finished word of 3+ letters in the field (reset clears it, Return keeps it); `MARGIN` shrinks by `CTX_BIAS` = 0.5 for a reading in that language. Lowering alone changes nothing up to 0.7 and wins one `mixed` word at 0.8: in these scenarios the previous word has already switched the layout, so a reading in its language rarely competes. Raising `MARGIN` for a word typed in the previous word's language (as the brief proposed) was tried at 0.05–0.5: it removes 1–5 broken `typo` words but loses 1–2 `mixed` words typed in the previous word's layout (`PDF`, `it's`, `Kubernetes` after a Russian word), below the `mixed` recall bar, so it is not applied. The expected `start_wrong` gain does not appear: its misses come before the first switch, where there is no context or only a short word kept in the wrong layout.
-- Task 24 (retro fix of a short word): `start_wrong` `len1-2` recall 0.4476 → 0.9205, `ALL` 0.7811 → 0.9215; `typo` `len1-2` 0.4670 → 0.9156, `ALL` precision 0.9937 → 0.9947; no new broken word anywhere; `mixed` unchanged. When a word switches to `X` (at its boundary or early) and the word before it has at most 3 chars, was kept as typed in the same layout, is followed by exactly one space, reads as one of the top `TOP_RETRO` = 1 000 words of `X`, and its typed form is not a top-1 000 word of its own language, an exception or a learned word, one `Replace` deletes both words and the space and types both in `X` (`z ghbdtn` → `я привет`). The simulator needs no change: `delete` counts the previous word and the space, as the mac layer does. Undo restores both words; learning sees only the switched word. The rank-1 000 count is a new service key (`\u{5}`) in `*.dict.fst`, added to the shipped models from their own word counts (the other three keys recompute to the stored values) and to `build-models`.
+- Task 24 (retro fix of a short word): `start_wrong` `len1-2` recall 0.4476 → 0.9205, `ALL` 0.7811 → 0.9215; `typo` `len1-2` 0.4670 → 0.9156, `ALL` precision 0.9937 → 0.9947; no new broken word anywhere; `mixed` unchanged. When a word switches to `X` (at its boundary or early) and the word before it has at most 3 chars, was kept as typed in the same layout, is followed by exactly one space, reads as one of the top `TOP_RETRO` = 1 000 words of `X`, and its typed form is not a top-1 000 word of its own language, an exception or a learned word, one `Replace` deletes both words and the space and types both in `X` (`z ghbdtn` → `я привет`). The simulator needs no change: `delete` counts the previous word and the space, as the mac layer does. Undo restores both words; learning sees only the switched word. Review fixes: the typed form needs a letter of its own language (`'` → `э`, `;` → `ж` are punctuation), and a typed dictionary word of 2+ letters yields only to a reading `FREQ_RATIO` (1 000) times more frequent, as in `decide_pair` (`ем`/`tv` 22x, `dj`/`во` 22x, `лун`/`key` 160x, `рук`/`her` 270x are kept; 300 is the smallest ratio that keeps them all). Cost: `start_wrong` `len1-2` recall 0.9205 → 0.9186, `typo` `len1-2` 0.9156 → 0.9132. `ye` → `ну` and `YT` → `НЕ` are not retro fixes but the length-2 rule of `decide` (`ну`, `не` typed in EN are common), so they are not in `mixed.txt`. The rank-1 000 count is a new service key (`\u{5}`) in `*.dict.fst`, added to the shipped models from their own word counts (the other three keys recompute to the stored values) and to `build-models`.
 
 ## Assertions
 

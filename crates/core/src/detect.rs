@@ -396,8 +396,9 @@ impl Detector {
     }
 
     /// Retro fix (Task 24): `typed`, a short word kept as typed in `typed_lang`, switches along
-    /// with the next word to `to` when `reading` is a top word there and `typed` is not one in
-    /// its own language, nor an exception or a learned word.
+    /// with the next word to `to` when `reading` is a top word there and `typed` has a letter of
+    /// its own, is no top word, no frequent dictionary word (FREQ_RATIO), no exception and not
+    /// learned in its own language.
     pub fn retro(
         &self,
         typed: &str,
@@ -406,15 +407,27 @@ impl Detector {
         to: Lang,
         ev: &dyn Evidence,
     ) -> bool {
-        let top = |w: &str, l| {
-            let m = self.model(l);
-            m.count(w).is_some_and(|c| c >= m.top_retro)
+        let o = reading.to_lowercase();
+        let (tm, om) = (self.model(typed_lang), self.model(to));
+        let Some(oc) = om.count(&o).filter(|&c| c >= om.top_retro) else {
+            return false;
         };
-        let (t, o) = (typed.to_lowercase(), reading.to_lowercase());
-        top(&o, to)
-            && !top(&t, typed_lang)
-            && !ev.is_exception(&t)
-            && ev.learned(&t, typed_lang) < LEARNED_K
+        // A letter of its own is needed: `'` and `;` are quotes and punctuation, not `э`, `ж`.
+        let (c, _) = clean(typed, typed_lang);
+        if c.is_empty() || ev.is_exception(&c) || ev.learned(&c, typed_lang) >= LEARNED_K {
+            return false;
+        }
+        // The typed text as is: `,s` (`бы`) is no word even though `s` is. A typed dictionary
+        // word of 2+ letters yields only to a reading FREQ_RATIO times more frequent, as in
+        // `decide_pair`: `ем`/`tv` (22x), `dj`/`во` (22x), `лун`/`key` (160x) and `рук`/`her`
+        // (270x) stay. 300 is the smallest ratio that keeps them all in the eval; 1000 leaves
+        // room. One-letter forms are exempt: single letters are frequent subtitle noise (`c`
+        // for `с` is only 40x), and real one-letter words (`a`, `I`, `в`, `и`) read as no top
+        // word of the other language.
+        let t = typed.to_lowercase();
+        tm.count(&t).is_none_or(|tc| {
+            tc < tm.top_retro && (t.chars().count() < 2 || oc >= tc.saturating_mul(FREQ_RATIO))
+        })
     }
 
     /// Mid-word early switch, only with very high confidence: the typed prefix is garbage that
@@ -544,6 +557,16 @@ mod tests {
         assert_eq!(pair(Ctx::default()), Keep);
         assert_eq!(pair(prev(En)), Switch);
         assert_eq!(pair(prev(Ru)), Keep);
+    }
+
+    #[test]
+    fn retro_fixes_only_a_short_form_that_is_no_word() {
+        let retro = |t, tl, r, rl| D.retro(t, tl, r, rl, &NoEv);
+        assert!(retro("z", En, "я", Ru) && retro(",s", En, "бы", Ru));
+        // Punctuation only, or a frequent enough dictionary word of its own language.
+        assert!(!retro("'", En, "э", Ru) && !retro(";", En, "ж", Ru));
+        assert!(!retro("ем", Ru, "tv", En) && !retro("dj", En, "во", Ru));
+        assert!(!retro("рук", Ru, "her", En) && !retro("лун", Ru, "key", En));
     }
 
     #[test]

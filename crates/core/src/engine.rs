@@ -62,8 +62,8 @@ const GLUE: [char; 16] = [
 
 /// Inside a token only a switch to Latin is allowed: URLs, paths and identifiers are Latin, so
 /// `реезыЖ/` (`https:/` typed in RU) is still fixed while `.github/` is never touched.
-fn token_ok(in_token: bool, to: Lang) -> bool {
-    !in_token || to.script() == Script::Latin
+fn token_ok(token: &[bool], to: Lang) -> bool {
+    !token.contains(&true) || to.script() == Script::Latin
 }
 
 /// Retro fix (Task 24): at most this many chars in the word before a switched one.
@@ -80,6 +80,11 @@ fn prepend(w: &mut Word, before: &Word) {
 
 /// Shorter words do not set the context: kept in the wrong layout more often than not (`Ш` is `I`).
 const CTX_MIN: usize = 3;
+
+/// A finished word (its learn form) sets the context.
+fn sets_ctx(form: &str) -> bool {
+    form.chars().count() >= CTX_MIN
+}
 
 fn ctx(prev: Option<Lang>) -> Ctx {
     Ctx {
@@ -214,8 +219,10 @@ pub struct Engine {
     cycle: bool,
     /// Last completed word (learn form, lang, app); accepted at the next word boundary or reset.
     pending: Option<(String, Lang, String)>,
-    /// Inside a token (a GLUE char since the last Space, Tab or Return): no auto switch.
-    in_token: bool,
+    /// Keys since the last Space, Tab or Return, true for a GLUE key; backspace pops one. Inside
+    /// a token (a GLUE key among them) no auto switch.
+    /// shortcut: `token_ok` scans it, O(keys since whitespace) per word key; a counter if that grows.
+    token: Vec<bool>,
     /// Language of the last finished letter word in this field (kept, switched or converted):
     /// a prior for the next one. Survives Return, cleared by on_reset.
     ctx: Option<Lang>,
@@ -253,7 +260,7 @@ impl Engine {
             undo: None,
             cycle: false,
             pending: None,
-            in_token: false,
+            token: Vec::new(),
             ctx: None,
             readings,
         }
@@ -285,6 +292,7 @@ impl Engine {
             return Action::None;
         }
         if k.keycode == BACKSPACE {
+            self.token.pop();
             if self.cur.typed.pop().is_some() {
                 self.cur.keys.pop();
             } else {
@@ -315,17 +323,19 @@ impl Engine {
             },
         };
         if letter || here.is_numeric() || (!self.cur.is_empty() && matches!(here, '\'' | '-')) {
+            self.token.push(false);
             self.push(here, key, layout)
         } else {
             // A letter in no layout here: `/` in `src/main.rs` glues, `,` (RU `б`) never gets here.
-            self.in_token |= self
+            let glue = self
                 .keymap
                 .langs()
                 .iter()
                 .all(|&l| key_char(&self.keymap, l, key).is_some_and(|c| GLUE.contains(&c)));
+            self.token.push(glue);
             let a = self.boundary(here, key, app);
             if whitespace(k.keycode).is_some() {
-                self.in_token = false;
+                self.token.clear();
             }
             a
         }
@@ -340,7 +350,7 @@ impl Engine {
         self.prev.clear();
         self.undo = None;
         self.cycle = false;
-        self.in_token = false;
+        self.token.clear();
         self.ctx = None;
     }
 
@@ -396,18 +406,21 @@ impl Engine {
             t.clear();
             t.push(b);
         }
-        if let Some(t) = learn_form(&w.typed, w.lang) {
+        let form = learn_form(&w.typed, w.lang);
+        if let Some(t) = &form {
             if undo.is_some() {
-                self.user.undo(&t, w.lang);
+                self.user.undo(t, w.lang);
             } else {
-                self.user.manual(&t, w.lang);
+                self.user.manual(t, w.lang);
             }
         }
         let mut insert = w.typed.clone();
         if let Some(t) = tail {
             insert.push_str(t);
             self.pending = None;
-            self.ctx = Some(w.lang);
+            if form.is_some_and(|f| sets_ctx(&f)) {
+                self.ctx = Some(w.lang);
+            }
         }
         self.cycle = true;
         Action::Replace {
@@ -464,7 +477,7 @@ impl Engine {
                     &*self.user,
                     ctx(self.ctx),
                 )
-                .filter(|&l| token_ok(self.in_token, l))
+                .filter(|&l| token_ok(&self.token, l))
         } else {
             None
         };
@@ -532,7 +545,7 @@ impl Engine {
             let (c, n) = cands(w, &self.readings);
             self.detector
                 .decide(&w.typed, w.lang, &c[..n], &*self.user, app, ctx(self.ctx))
-                .filter(|&l| token_ok(self.in_token, l))
+                .filter(|&l| token_ok(&self.token, l))
         } else {
             None
         };
@@ -549,12 +562,13 @@ impl Engine {
         let (tail, action) = if let Some(to) = to {
             self.undo = Some((w.lang, Some(here)));
             w.flip(&self.keymap, to);
+            w.switched = true;
             let there = whitespace(key.0)
                 .or_else(|| key_char(&self.keymap, to, key))
                 .unwrap_or(here);
             (there, replace(delete, w.typed.clone(), Some(to)))
-        } else if let Some(f) =
-            two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals && !self.in_token)
+        } else if let Some(f) = two_capitals(&w.typed)
+            .filter(|_| self.settings.fix_two_capitals && !self.token.contains(&true))
         {
             // The keys that type the fixed case, so a later convert keeps it.
             for (k, c) in w.keys.iter_mut().zip(f.chars()) {
@@ -569,11 +583,7 @@ impl Engine {
         };
         self.tail.push(tail);
         self.pending = learn_form(&w.typed, w.lang).map(|t| (t, w.lang, app.to_string()));
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.0.chars().count() >= CTX_MIN)
-        {
+        if self.pending.as_ref().is_some_and(|p| sets_ctx(&p.0)) {
             self.ctx = Some(w.lang);
         }
         if line_break {
@@ -1108,6 +1118,23 @@ mod tests {
             s.typ("hello/", En),
             with_last(none(6), rep(5, "hello", Some(En), true))
         );
+        // Backspace over the glue key ends the token; over a word key it does not.
+        let bs = KeyInput {
+            keycode: 51,
+            ..KeyInput::default()
+        };
+        let mut s = Sim::plain();
+        s.typ("a/", En);
+        s.press(bs);
+        s.press(bs);
+        assert_eq!(
+            s.typ("ghbdtn ", En).pop().unwrap(),
+            rep(6, "привет", Some(Ru), true)
+        );
+        let mut s = Sim::plain();
+        s.typ("a/b", En);
+        s.press(bs);
+        assert_eq!(s.typ("ghbdtn ", En), none(7));
         // No two-capitals fix with a digit or inside a token.
         let mut s = Sim::plain();
         assert_eq!(s.typ("OAuth2 a/HEllo ", En), none(15));
@@ -1131,6 +1158,16 @@ mod tests {
         assert_eq!(after("hello\n", false), switch);
         assert_eq!(after("hello ", true), Action::None);
         assert_eq!(after("hi ", false), Action::None);
+        // A word converted by hand sets it by the same rule (`fcby` is `асин` typed in EN).
+        let converted = |first: &str| {
+            let mut s = Sim::plain();
+            s.typ(first, En);
+            s.convert();
+            s.layout = En;
+            s.typ("fcby ", En).pop().unwrap()
+        };
+        assert_eq!(converted("hello "), rep(4, "асин", Some(Ru), true));
+        assert_eq!(converted("hi "), Action::None);
     }
 
     #[test]
