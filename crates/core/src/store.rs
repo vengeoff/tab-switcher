@@ -32,11 +32,16 @@ impl Store {
         Store { dir }
     }
 
+    /// macOS: `~/Library/Application Support/TABswitcher`; Windows: `%APPDATA%\TabSwitcher`.
     pub fn default_dir() -> PathBuf {
-        let home = std::env::var_os("HOME")
+        #[cfg(windows)]
+        let (var, sub) = ("APPDATA", "TabSwitcher");
+        #[cfg(not(windows))]
+        let (var, sub) = ("HOME", "Library/Application Support/TABswitcher");
+        std::env::var_os(var)
             .map(PathBuf::from)
-            .unwrap_or_default();
-        home.join("Library/Application Support/TABswitcher")
+            .unwrap_or_default()
+            .join(sub)
     }
 
     /// Missing dir/files give defaults. A file that cannot be parsed as a whole is moved to
@@ -356,6 +361,7 @@ bad,yy,1
     }
 
     #[test]
+    #[cfg(unix)]
     fn failed_seed_write_keeps_defaults_and_warns() {
         let dir = tmp();
         use std::os::unix::fs::PermissionsExt;

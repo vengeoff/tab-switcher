@@ -82,4 +82,4 @@ What the baseline shows:
 
 ## Assertions
 
-Task 18 fails the test only when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2` and `len>=3`, and at most `TOKENS_BROKEN` = 3 (the baseline) on `tokens`. From Task 19 on, the test also compares with this baseline: precision ≥ 0.995 and recall ≥ baseline − 0.005, and `TOKENS_BROKEN` goes down to 0 (Global Constraints: `broken = 0` on `tokens`). Two rows miss the precision bar at baseline: `typo` ALL (0.9937, typo-triggered switches) and `start_right` ALL (0 fixed, so any broken token gives 0). Task 19 has to choose which rows the bar applies to.
+The test fails when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2` and `len>=3`, and at most `TOKENS_BROKEN` = 3 (the baseline) on `tokens`. `TOKENS_BROKEN` stays at 3 until Task 22 brings it to 0 (Global Constraints: `broken = 0` on `tokens`); no task may raise it. The precision and recall bars against the baseline are described below the table.

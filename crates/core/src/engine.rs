@@ -193,6 +193,11 @@ impl Engine {
         settings: Settings,
         user: Box<dyn UserState>,
     ) -> Engine {
+        debug_assert!(keymap.langs().len() >= 2, "fewer than two layouts");
+        debug_assert!(
+            keymap.langs().iter().all(|&l| detector.covers(l)),
+            "no model for a layout"
+        );
         let readings = keymap.langs().iter().map(|&l| (l, String::new())).collect();
         Engine {
             keymap,
@@ -312,7 +317,16 @@ impl Engine {
             None => {
                 fill(&self.keymap, w, &mut self.readings);
                 let (c, n) = cands(w, &self.readings);
-                match self.detector.best_reading(&c[..n]) {
+                // A reading identical to the screen (same-script layouts) would change nothing.
+                let (mut d, mut k) = (c, 0);
+                for &x in c[..n].iter().filter(|x| x.1 != w.typed) {
+                    d[k] = x;
+                    k += 1;
+                }
+                match self
+                    .detector
+                    .best_reading(if k > 0 { &d[..k] } else { &c[..n] })
+                {
                     Some(l) => l,
                     None => return Action::None,
                 }
@@ -996,5 +1010,33 @@ mod tests {
         assert_eq!(e.on_convert_last(En), rep(7, "привет ", Some(Ru), false));
         assert_eq!(e.on_convert_last(Ru), rep(7, "привет ", Some(Xx), false));
         assert_eq!(e.on_convert_last(Xx), rep(7, "ghbdtn ", Some(En), false));
+    }
+
+    #[test]
+    fn convert_last_skips_a_reading_identical_to_the_screen() {
+        let km = KeyMap::en_ru_xx();
+        let det = Detector::embedded(&[En, Ru, Xx]);
+        let mut e = Engine::new(
+            KeyMap::en_ru_xx(),
+            det,
+            Settings::default(),
+            Box::new(Stub::default()),
+        );
+        for c in "привет ".chars() {
+            let (keycode, shift) = if c == ' ' {
+                (49, false)
+            } else {
+                km.key_for(Ru, c).unwrap()
+            };
+            let k = KeyInput {
+                keycode,
+                shift,
+                ..KeyInput::default()
+            };
+            assert_eq!(e.on_key(k, Ru, APP), Action::None);
+        }
+        // Xx reads the same keys as `привет` too (a dictionary word); converting to it would
+        // change nothing on screen, so EN wins.
+        assert_eq!(e.on_convert_last(Ru), rep(7, "ghbdtn ", Some(En), false));
     }
 }

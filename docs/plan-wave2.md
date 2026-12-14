@@ -151,7 +151,7 @@ Rules:
 - FFI: язык передаётся строкой (`lang_code: String`, `"en"`), а не `FfiLang`. Тогда добавление языка не ломает исчерпывающие `switch` в Swift. Бейдж в меню — `code.uppercased()`.
 - mac: `Sources` становится `Vec<(Lang, Source)>`. Язык источника — первый элемент `kTISPropertyInputSourceLanguages`, сопоставленный через `Lang::from_code`. `layout: AtomicU8` хранит `Lang as u8`, а `NO_LAYOUT = u8::MAX`.
 - Tests: всё существующее зелёное, плюс мультикандидатный unit-тест на фикстуре из трёх таблиц (EN и две копии RU с разными символами на одной клавише): ничья даёт Keep, а с `ctx.prev` выбирается язык контекста.
-- Acceptance: diff таблицы `eval` до и после пустой; бенч `cargo test --release -p tabswitcher-mac bench -- --ignored` показывает p99 не хуже +10%.
+- Acceptance: diff таблицы `eval` до и после пустой; бенч `cargo test --release -p tabswitcher-core bench -- --ignored` показывает p99 не хуже +10%.
 - Commit `refactor(core): generalize languages beyond EN/RU`.
 
 ### Task 20: `core::session` и `core::inject` — общая логика для платформ (M)

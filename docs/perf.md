@@ -36,15 +36,15 @@ Baselines measured on the same machine:
 
 ## Investigated, no fix
 
-`Detector::embedded()` is built three times in `Service::start` (Engine, UserData, `Inner`), each scanning every dictionary value for rank thresholds. Hypothesis: that doubles memory. Measured: caching one detector in a `OnceLock` and cloning it (clones only copy slice references) changed RSS by 0 (31.28 MB vs 31.31 MB), and skipping the scan entirely still left +5 MB for the detector step, so the cost is the paging of the embedded fst data itself (3.3 MB clean, file-backed), not duplicate instances. The change was reverted. Startup CPU (three dictionary scans) is not measured separately.
+`Detector::embedded()` is built three times at start (the engine, `UserData` and the session copy for convert-selection; at the time of the measurement each also scanned every dictionary value for rank thresholds, which Task 19 removed). Hypothesis: that doubles memory. Measured: caching one detector in a `OnceLock` and cloning it (clones only copy slice references) changed RSS by 0 (31.28 MB vs 31.31 MB), and skipping the scan entirely still left +5 MB for the detector step, so the cost is the paging of the embedded fst data itself (3.3 MB clean, file-backed), not duplicate instances. The change was reverted.
 
 ## Reproduce
 
 Callback logic, no OS and no events posted:
 
-    cargo test --release -p tabswitcher-mac bench -- --ignored --nocapture
+    cargo test --release -p tabswitcher-core bench -- --ignored --nocapture
 
-Prints keys / replacements / p50 / p99 / max for 2 004 keystrokes of mixed RU/EN text typed in the right layout (half) and the wrong one (half), including `Engine::on_key` and `inject::plan` for each replacement (`crates/mac/src/service.rs`, module `bench`). The test fails if p99 >= 1 ms. It excludes OS overhead (event delivery, `frontmostApplication`, `IsSecureEventInputEnabled`, event posting). Since Task 19 the same keystrokes are typed once untimed first: the models are no longer scanned at start, so their pages fault in on first use, a one-time cost that is not callback logic (cold first pass: p99 about 6.5 us).
+Prints keys / replacements / p50 / p99 / max for 2 004 keystrokes of mixed RU/EN text typed in the right layout (half) and the wrong one (half), including `Engine::on_key` and `inject::plan` for each replacement (`crates/core/src/session.rs`, module `bench`; it drives `Session` like the macOS tap does). The test fails if p99 >= 1 ms. It excludes OS overhead (event delivery, `frontmostApplication`, `IsSecureEventInputEnabled`, event posting). Since Task 19 the same keystrokes are typed once untimed first: the models are no longer scanned at start, so their pages fault in on first use, a one-time cost that is not callback logic (cold first pass: p99 about 6.5 us).
 
 Real tap callback durations (needs a human typing, no synthetic events are posted by tooling):
 

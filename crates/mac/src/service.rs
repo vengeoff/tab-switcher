@@ -8,15 +8,13 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tabswitcher_core::detect::{Detector, Evidence};
-use tabswitcher_core::engine::{Engine, LearnSink};
-use tabswitcher_core::layout::{KeyMap, Lang};
-use tabswitcher_core::learn::UserData;
+use tabswitcher_core::layout::Lang;
+use tabswitcher_core::session::Session;
+pub(crate) use tabswitcher_core::session::lock;
 use tabswitcher_core::settings::Settings;
-use tabswitcher_core::store::{Data, Store};
 
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 /// `layout` / `switch_target` value for none; any other value is `Lang as u8`.
@@ -30,12 +28,6 @@ unsafe extern "C" {
 pub(crate) fn on_main_thread() -> bool {
     // SAFETY: plain libc query, no arguments.
     unsafe { pthread_main_np() != 0 }
-}
-
-/// Locks ignoring poison: a panic caught in the tap callback must not turn every later
-/// keystroke into another panic.
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,63 +76,17 @@ impl std::error::Error for ServiceError {}
 /// Called on the tap thread or the main thread; must return quickly. See `Service::set_listener`.
 pub type Listener = Box<dyn Fn(Event) + Send + Sync>;
 
-/// The engine's view of the shared user data, locked per call.
-struct SharedUser(Arc<Mutex<UserData>>);
-
-impl SharedUser {
-    fn get(&self) -> MutexGuard<'_, UserData> {
-        lock(&self.0)
-    }
-}
-
-impl Evidence for SharedUser {
-    fn is_exception(&self, w: &str) -> bool {
-        self.get().is_exception(w)
-    }
-    fn learned(&self, w: &str, lang: Lang) -> u32 {
-        self.get().learned(w, lang)
-    }
-    fn app_prior(&self, app: &str, lang: Lang) -> f32 {
-        self.get().app_prior(app, lang)
-    }
-    fn is_exception_prefix(&self, p: &str) -> bool {
-        self.get().is_exception_prefix(p)
-    }
-}
-
-impl LearnSink for SharedUser {
-    fn undo(&mut self, w: &str, lang: Lang) {
-        self.get().undo(w, lang)
-    }
-    fn manual(&mut self, w: &str, lang: Lang) {
-        self.get().manual(w, lang)
-    }
-    fn accepted(&mut self, w: &str, lang: Lang, app: &str) {
-        self.get().accepted(w, lang, app)
-    }
-    fn autoreplace(&self, w: &str) -> Option<String> {
-        self.get().autoreplace(w)
-    }
-}
-
 /// State shared by the service, the tap thread, the saver and selection workers.
-/// Lock order: settings, engine, user (hotkeys and store are leaves).
+/// Lock order: hotkeys, then the session (settings, engine, user).
 pub(crate) struct Inner {
-    settings: Mutex<Settings>,
-    pub engine: Mutex<Engine>,
-    user: Arc<Mutex<UserData>>,
+    pub session: Session,
     pub hotkeys: Mutex<Hotkeys>,
     pub delay_us: AtomicU32,
-    /// For the tap (repost chars) and convert-selection; the engine owns its own copy.
-    pub keymap: KeyMap,
-    pub detector: Detector,
     sources: Sources,
     layout: AtomicU8,
     /// Layout `switch_layout` asked the system for, until the system reports it (NO_LAYOUT: none).
     switch_target: AtomicU8,
     listener: RwLock<Option<Listener>>,
-    store: Mutex<Store>,
-    save_failed: AtomicBool,
     pub selecting: AtomicBool,
 }
 
@@ -220,17 +166,15 @@ impl Inner {
     }
 
     fn update(&self, f: impl FnOnce(&mut Settings)) {
-        let mut s = lock(&self.settings);
-        let was = s.enabled;
-        f(&mut s);
-        *lock(&self.hotkeys) = Hotkeys::from_settings(&s);
+        // Held across the update so concurrent updates leave the hotkeys of the last one.
+        let mut hk = lock(&self.hotkeys);
+        let changed = self.session.update(f);
+        let s = self.session.settings();
+        *hk = Hotkeys::from_settings(&s);
         self.delay_us.store(s.key_delay_us, Relaxed);
-        lock(&self.engine).set_settings(s.clone());
-        lock(&self.user).set_learning(s.learning);
-        let now = s.enabled;
-        drop(s);
-        if was != now {
-            self.emit(Event::Paused(!now));
+        drop(hk);
+        if changed {
+            self.emit(Event::Paused(!s.enabled));
         }
     }
 
@@ -238,33 +182,7 @@ impl Inner {
     pub fn toggle_pause(self: &Arc<Self>) {
         self.update(|s| s.enabled = !s.enabled);
         let inner = self.clone();
-        thread::spawn(move || inner.save(true));
-    }
-
-    /// Writes everything if `force` or the user data changed (or the last write failed).
-    fn save(&self, force: bool) -> std::io::Result<()> {
-        let store = lock(&self.store);
-        let mut d = Data {
-            settings: lock(&self.settings).clone(),
-            exceptions: Vec::new(),
-            autoreplace: Vec::new(),
-            learned: Vec::new(),
-            app_prior: Vec::new(),
-            warnings: Vec::new(),
-        };
-        {
-            let mut u = lock(&self.user);
-            let dirty = u.take_dirty() | self.save_failed.swap(false, Relaxed);
-            if !dirty && !force {
-                return Ok(());
-            }
-            u.write_into(&mut d);
-        }
-        let r = store.save(&d);
-        if r.is_err() {
-            self.save_failed.store(true, Relaxed);
-        }
-        r
+        thread::spawn(move || inner.session.save(true));
     }
 }
 
@@ -302,34 +220,17 @@ impl Service {
             return Err(ServiceError::NotMainThread);
         }
         let sources = Sources::find().map_err(ServiceError::Layout)?;
-        let (km_engine, keymap) = (
-            sources.keymap().map_err(ServiceError::Layout)?,
-            sources.keymap().map_err(ServiceError::Layout)?,
-        );
-        let store = Store::new(store_dir);
-        let data = store.load().map_err(ServiceError::Store)?;
-        let user = Arc::new(Mutex::new(UserData::from_data(&data)));
-        let s = data.settings;
-        let engine = Engine::new(
-            km_engine,
-            Detector::embedded(keymap.langs()),
-            s.clone(),
-            Box::new(SharedUser(user.clone())),
-        );
+        let keymap = sources.keymap().map_err(ServiceError::Layout)?;
+        let (session, warnings) = Session::load(store_dir, keymap).map_err(ServiceError::Store)?;
+        let s = session.settings();
         let inner = Arc::new(Inner {
             hotkeys: Mutex::new(Hotkeys::from_settings(&s)),
             delay_us: AtomicU32::new(s.key_delay_us),
-            settings: Mutex::new(s),
-            engine: Mutex::new(engine),
-            user,
-            detector: Detector::embedded(keymap.langs()),
-            keymap,
+            session,
             sources,
             layout: AtomicU8::new(NO_LAYOUT),
             switch_target: AtomicU8::new(NO_LAYOUT),
             listener: RwLock::new(None),
-            store: Mutex::new(store),
-            save_failed: AtomicBool::new(false),
             selecting: AtomicBool::new(false),
         });
         inner.refresh_layout();
@@ -339,7 +240,7 @@ impl Service {
         let saver = thread::spawn(move || {
             while rx.recv_timeout(SAVE_EVERY) == Err(RecvTimeoutError::Timeout) {
                 // A failed write is retried next time (save_failed).
-                let _ = i.save(false);
+                let _ = i.session.save(false);
             }
         });
         Ok(Service {
@@ -350,7 +251,7 @@ impl Service {
                 stop_saver,
                 saver,
             })),
-            warnings: data.warnings,
+            warnings,
         })
     }
 
@@ -385,27 +286,23 @@ impl Service {
             drop(stop_saver);
             let _ = saver.join();
         }
-        lock(&self.inner.engine).on_reset();
-        self.inner.save(false)
+        self.inner.session.engine().on_reset();
+        self.inner.session.save(false)
     }
 
     pub fn settings(&self) -> Settings {
-        lock(&self.inner.settings).clone()
+        self.inner.session.settings()
     }
 
     /// Applies `s` to the engine and hotkeys and writes it to disk.
     pub fn set_settings(&self, s: Settings) -> std::io::Result<()> {
         self.inner.update(|cur| *cur = s);
-        self.inner.save(true)
+        self.inner.session.save(true)
     }
 
-    /// Shared with the engine. Lock it only briefly: the tap waits on it.
-    pub fn user(&self) -> Arc<Mutex<UserData>> {
-        self.inner.user.clone()
-    }
-
-    pub fn save_now(&self) -> std::io::Result<()> {
-        self.inner.save(true)
+    /// Settings, engine, user lists, import and export.
+    pub fn session(&self) -> &Session {
+        &self.inner.session
     }
 
     /// Sets the event listener. It is invoked inside the event-tap callback on the tap thread
@@ -453,94 +350,5 @@ mod tests {
             .join()
             .unwrap();
         assert!(matches!(r, Some(ServiceError::NotMainThread)), "{r:?}");
-    }
-}
-
-/// Callback-logic latency without the OS: `cargo test --release -p tabswitcher-mac bench -- --ignored --nocapture`.
-#[cfg(test)]
-mod bench {
-    use super::*;
-    use crate::inject;
-    use std::time::Instant;
-    use tabswitcher_core::engine::{Action, KeyInput};
-
-    const RU: &str = "привет как дела сегодня хорошая погода давайте встретимся завтра в офисе обсудим проект \
-        отправь мне файл пожалуйста спасибо большое увидимся позже что нового сделаем быстро";
-    const EN: &str = "hello how are you today the weather is nice let us meet tomorrow at the office \
-        and discuss the project please send me the file thank you very much see you later";
-
-    #[test]
-    #[ignore]
-    fn callback_latency() {
-        let dir = std::env::temp_dir().join(format!("tabs-bench-{}", std::process::id()));
-        let data = Store::new(dir.clone()).load().unwrap();
-        let user = Arc::new(Mutex::new(UserData::from_data(&data)));
-        let km = KeyMap::us_russian();
-        let engine = Mutex::new(Engine::new(
-            KeyMap::us_russian(),
-            Detector::embedded(Lang::ALL),
-            data.settings.clone(),
-            Box::new(SharedUser(user)),
-        ));
-        let mut ns: Vec<u64> = Vec::new();
-        let (mut layout, mut replaces) = (Lang::En, 0);
-        // Rounds 0-5 warm up untimed: the embedded models are paged in on first use (one-time
-        // page faults, not callback logic). Rounds 6-11 are measured.
-        for round in 0..12 {
-            if round == 6 {
-                (ns, replaces) = (Vec::new(), 0);
-            }
-            for (words, lang) in [(RU, Lang::Ru), (EN, Lang::En)] {
-                for w in words.split(' ') {
-                    // Rounds 0-2 (6-8): right layout; 3-5 (9-11): the other one (the engine must switch).
-                    layout = match (round % 6 < 3, lang) {
-                        (true, _) => lang,
-                        (false, Lang::En) => Lang::Ru,
-                        (false, _) => Lang::En,
-                    };
-                    for c in w.chars().chain([' ']) {
-                        let (keycode, shift) = if c == ' ' {
-                            (49, false)
-                        } else {
-                            km.key_for(lang, c).unwrap()
-                        };
-                        let k = KeyInput {
-                            keycode,
-                            shift,
-                            ..KeyInput::default()
-                        };
-                        let t = Instant::now();
-                        // Mirrors tap::key_down: lock, on_key, and plan on a replacement.
-                        let a = engine.lock().unwrap().on_key(k, layout, "bench");
-                        if let Action::Replace {
-                            delete,
-                            insert,
-                            switch_to,
-                            repost,
-                        } = &a
-                        {
-                            let l = switch_to.unwrap_or(layout);
-                            let trig = repost.then_some((keycode, shift, false));
-                            std::hint::black_box(inject::plan(*delete, insert, trig, l, &km));
-                            replaces += 1;
-                            layout = l;
-                        }
-                        ns.push(t.elapsed().as_nanos() as u64);
-                    }
-                }
-            }
-        }
-        let _ = (layout, std::fs::remove_dir_all(dir));
-        ns.sort_unstable();
-        let p = |q: f64| ns[((ns.len() - 1) as f64 * q) as usize] as f64 / 1000.0;
-        println!(
-            "keys={} replacements={} p50={:.1}us p99={:.1}us max={:.1}us",
-            ns.len(),
-            replaces,
-            p(0.5),
-            p(0.99),
-            *ns.last().unwrap() as f64 / 1000.0
-        );
-        assert!(p(0.99) < 1000.0, "p99 over 1 ms");
     }
 }

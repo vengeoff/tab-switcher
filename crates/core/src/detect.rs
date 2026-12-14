@@ -201,6 +201,11 @@ impl Detector {
         Detector { models }
     }
 
+    /// True when the model of `lang` is loaded.
+    pub fn covers(&self, lang: Lang) -> bool {
+        self.models.get(lang as usize).is_some_and(Option::is_some)
+    }
+
     fn model(&self, lang: Lang) -> &LangModel {
         self.models
             .get(lang as usize)

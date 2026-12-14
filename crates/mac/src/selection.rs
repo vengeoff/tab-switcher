@@ -164,7 +164,7 @@ pub fn replace(f: impl FnOnce(&str) -> String, delay_us: u32) {
         let out = f(&text);
         if out != text {
             let mut steps = Vec::new();
-            inject::text_steps(&mut steps, &out);
+            inject::text_steps(&mut steps, &out, inject::MAX_UNITS);
             inject::post(&steps, None, None, delay_us);
         }
     });

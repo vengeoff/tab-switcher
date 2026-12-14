@@ -59,7 +59,7 @@ impl Lang {
 /// Upper bound on the languages of one `KeyMap`, so callers can keep per-language data on the stack.
 pub const MAX_LANGS: usize = 8;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Table {
     /// Indexed by keycode: [unshifted, shifted]. An array, not a map: the hot path reads it per key.
     by_key: Vec<[Option<char>; 2]>,
@@ -92,6 +92,7 @@ impl Table {
 pub type Row = (u16, char, char);
 
 /// One layout per language: the active language set.
+#[derive(Clone)]
 pub struct KeyMap {
     langs: Vec<Lang>,
     tables: Vec<Table>,

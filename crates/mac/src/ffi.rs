@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tabswitcher_core::io;
 use tabswitcher_core::layout::Lang;
-use tabswitcher_core::learn::{UserData, parse_import};
+use tabswitcher_core::session::{self, Session};
 use tabswitcher_core::settings::Settings;
-use tabswitcher_core::store::{Store, write_atomic};
+use tabswitcher_core::store::Store;
 
 #[derive(Debug, PartialEq, Eq, uniffi::Error)]
 pub enum CoreError {
@@ -58,6 +58,15 @@ impl From<ServiceError> for CoreError {
             ServiceError::Store(e) => e.into(),
             ServiceError::Tap => CoreError::TapFailed,
             ServiceError::NotMainThread => CoreError::NotMainThread,
+        }
+    }
+}
+
+impl From<session::Error> for CoreError {
+    fn from(e: session::Error) -> CoreError {
+        match e {
+            session::Error::Invalid(message) => CoreError::Invalid { message },
+            session::Error::Io(message) => CoreError::Io { message },
         }
     }
 }
@@ -230,41 +239,6 @@ fn install(s: &Service, l: Arc<dyn CoreListener>) {
     }));
 }
 
-/// Reads and parses a UTF-8 file, then merges it into `user`. Reading and parsing happen
-/// before taking the lock: the event tap waits on it. A `Replace` with no valid rows is
-/// refused (`Invalid`) and changes nothing.
-fn import_path(
-    user: &Mutex<UserData>,
-    kind: DataKind,
-    path: &str,
-    mode: ImportMode,
-) -> Result<ImportReport, CoreError> {
-    let text = std::fs::read_to_string(path).map_err(|e| CoreError::Io {
-        message: format!("{path}: {e}"),
-    })?;
-    let (parsed, mut r) = parse_import(kind.into(), &text);
-    lock(user)
-        .apply(parsed, mode.into(), &mut r)
-        .map_err(|e| CoreError::Invalid {
-            message: format!("{path}: {e}"),
-        })?;
-    Ok(r.into())
-}
-
-/// Writes the canonical form of one list atomically (temp file next to `path`, then rename).
-fn export_path(user: &Mutex<UserData>, kind: DataKind, path: &str) -> Result<(), CoreError> {
-    let p = Path::new(path);
-    let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) else {
-        return Err(CoreError::Invalid {
-            message: format!("{path}: not a file path"),
-        });
-    };
-    let text = lock(user).export(kind.into());
-    write_atomic(dir, name, &text).map_err(|e| CoreError::Io {
-        message: format!("{path}: {e}"),
-    })
-}
-
 #[derive(uniffi::Object)]
 pub struct Core {
     dir: PathBuf,
@@ -284,8 +258,8 @@ impl Core {
         f(&s)
     }
 
-    fn read<T>(&self, f: impl FnOnce(&UserData) -> T) -> Result<T, CoreError> {
-        self.with_service(|s| Ok(f(&lock(&s.user()))))
+    fn read<T>(&self, f: impl FnOnce(&Session) -> T) -> Result<T, CoreError> {
+        self.with_service(|s| Ok(f(s.session())))
     }
 
     /// Adds load notes not already listed: a quarantine note appears only on the load that
@@ -299,12 +273,11 @@ impl Core {
         }
     }
 
-    /// Applies `f` to the live user data and saves right away.
-    fn edit(&self, f: impl FnOnce(&mut UserData) -> Result<(), String>) -> Result<(), CoreError> {
-        self.with_service(|s| {
-            f(&mut lock(&s.user())).map_err(|message| CoreError::Invalid { message })?;
-            Ok(s.save_now()?)
-        })
+    fn edit(
+        &self,
+        f: impl FnOnce(&Session) -> Result<(), session::Error>,
+    ) -> Result<(), CoreError> {
+        self.with_service(|s| Ok(f(s.session())?))
     }
 }
 
@@ -415,24 +388,21 @@ impl Core {
 
     /// Sorted.
     pub fn exceptions(&self) -> Result<Vec<String>, CoreError> {
-        self.read(UserData::exceptions)
+        self.read(Session::exceptions)
     }
 
     pub fn add_exception(&self, word: String) -> Result<(), CoreError> {
-        self.edit(|u| u.add_exception(&word))
+        self.edit(|s| s.add_exception(&word))
     }
 
     pub fn remove_exception(&self, word: String) -> Result<(), CoreError> {
-        self.edit(|u| {
-            u.remove_exception(&word);
-            Ok(())
-        })
+        self.edit(|s| s.remove_exception(&word))
     }
 
     /// Sorted by `from`.
     pub fn autoreplace(&self) -> Result<Vec<Pair>, CoreError> {
-        self.read(|u| {
-            u.autoreplace_pairs()
+        self.read(|s| {
+            s.autoreplace()
                 .into_iter()
                 .map(|(from, to)| Pair { from, to })
                 .collect()
@@ -440,20 +410,17 @@ impl Core {
     }
 
     pub fn set_autoreplace(&self, from: String, to: String) -> Result<(), CoreError> {
-        self.edit(|u| u.set_autoreplace(&from, &to))
+        self.edit(|s| s.set_autoreplace(&from, &to))
     }
 
     pub fn remove_autoreplace(&self, from: String) -> Result<(), CoreError> {
-        self.edit(|u| {
-            u.remove_autoreplace(&from);
-            Ok(())
-        })
+        self.edit(|s| s.remove_autoreplace(&from))
     }
 
     /// Sorted by (word, lang).
     pub fn learned(&self) -> Result<Vec<Learned>, CoreError> {
-        self.read(|u| {
-            u.learned_rows()
+        self.read(|s| {
+            s.learned()
                 .into_iter()
                 .map(|(word, l, count)| Learned {
                     word,
@@ -468,17 +435,11 @@ impl Core {
         let lang = Lang::from_code(&lang_code).ok_or_else(|| CoreError::Invalid {
             message: format!("unknown language {lang_code:?}"),
         })?;
-        self.edit(|u| {
-            u.forget_learned(&word, lang);
-            Ok(())
-        })
+        self.edit(|s| s.forget_learned(&word, lang))
     }
 
     pub fn clear_learned(&self) -> Result<(), CoreError> {
-        self.edit(|u| {
-            u.clear_learned();
-            Ok(())
-        })
+        self.edit(Session::clear_learned)
     }
 
     /// Imports a UTF-8 TXT (exceptions) or CSV (autoreplace, learned) file and saves.
@@ -493,14 +454,15 @@ impl Core {
         mode: ImportMode,
     ) -> Result<ImportReport, CoreError> {
         self.with_service(|s| {
-            let r = import_path(&s.user(), kind, &path, mode)?;
-            s.save_now()?;
-            Ok(r)
+            Ok(s.session()
+                .import_file(kind.into(), Path::new(&path), mode.into())?
+                .into())
         })
     }
 
+    /// Writes the canonical form of one list atomically (temp file next to `path`, then rename).
     pub fn export_file(&self, kind: DataKind, path: String) -> Result<(), CoreError> {
-        self.with_service(|s| export_path(&s.user(), kind, &path))
+        self.with_service(|s| Ok(s.session().export_file(kind.into(), Path::new(&path))?))
     }
 
     /// Replaces the listener; kept across stop/start. See `CoreListener` for threading rules.
@@ -516,71 +478,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tabswitcher_core::store::Data;
-
-    fn user() -> Mutex<UserData> {
-        Mutex::new(UserData::from_data(&Data {
-            settings: Settings::default(),
-            exceptions: vec![],
-            autoreplace: vec![],
-            learned: vec![],
-            app_prior: vec![],
-            warnings: vec![],
-        }))
-    }
-
-    #[test]
-    fn import_export_roundtrip_through_files() {
-        let dir = std::env::temp_dir().join(format!("tabswitcher-ffi-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
-        let inputs = [
-            (DataKind::Exceptions, "ssh\ngit\nbad word\n", 1),
-            (
-                DataKind::Autoreplace,
-                "from,to\nbtw,\"by the way, ok\"\n",
-                0,
-            ),
-            (
-                DataKind::Learned,
-                "word,lang,count\nkek,en,3\nпривет,ru,2\n",
-                0,
-            ),
-        ];
-        let u = user();
-        for (kind, text, errors) in inputs {
-            std::fs::write(p("in"), text).unwrap();
-            let r = import_path(&u, kind, &p("in"), ImportMode::Merge).unwrap();
-            assert_eq!(r.errors.len(), errors, "{kind:?}: {r:?}");
-            export_path(&u, kind, &p("out")).unwrap();
-            let v = user();
-            let r = import_path(&v, kind, &p("out"), ImportMode::Replace).unwrap();
-            assert!(r.errors.is_empty(), "{kind:?}: {r:?}");
-            export_path(&v, kind, &p("again")).unwrap();
-            let out = std::fs::read_to_string(p("out")).unwrap();
-            assert_eq!(std::fs::read_to_string(p("again")).unwrap(), out);
-            assert!(!out.is_empty() && r.added > 0, "{kind:?}");
-        }
-        assert_eq!(lock(&u).exceptions(), vec!["git".to_string(), "ssh".into()]);
-
-        // Replace with an empty or wrong-kind file is refused and wipes nothing.
-        for text in ["", "from,to\nbtw,by the way\nomg,wow\n"] {
-            std::fs::write(p("in"), text).unwrap();
-            let e = import_path(&u, DataKind::Exceptions, &p("in"), ImportMode::Replace);
-            assert!(matches!(e, Err(CoreError::Invalid { .. })), "{e:?}");
-        }
-        assert_eq!(lock(&u).exceptions(), vec!["git".to_string(), "ssh".into()]);
-
-        std::fs::write(p("bin"), [0xff, 0xfe, 0x00]).unwrap();
-        let e = import_path(&u, DataKind::Exceptions, &p("bin"), ImportMode::Merge).unwrap_err();
-        assert!(matches!(e, CoreError::Io { .. }), "{e:?}");
-        let names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(names.iter().all(|n| !n.contains(".tmp-")), "{names:?}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     #[test]
     fn quarantine_warning_survives_later_loads() {

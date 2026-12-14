@@ -221,7 +221,7 @@ fn callback(
             // Mouse down: the caret may have moved.
             st.double.interrupt();
             refresh(inner, st, true);
-            lock(&inner.engine).on_reset();
+            inner.session.engine().on_reset();
             CallbackResult::Keep
         }
     }
@@ -235,7 +235,7 @@ fn refresh(inner: &Arc<Inner>, st: &mut State, again: bool) {
     inner.clear_switch();
     let app = frontmost_app();
     if app != st.app {
-        lock(&inner.engine).on_reset();
+        inner.session.engine().on_reset();
         st.app = app;
     }
     inner.refresh_layout_async();
@@ -260,7 +260,7 @@ fn key_down(
         return CallbackResult::Drop;
     }
     if secure {
-        lock(&inner.engine).on_reset();
+        inner.session.engine().on_reset();
         return CallbackResult::Keep;
     }
     let k = KeyInput {
@@ -275,17 +275,21 @@ fn key_down(
         refresh(inner, st, k.cmd || k.ctrl);
     }
     let Some(layout) = inner.layout() else {
-        lock(&inner.engine).on_reset();
+        inner.session.engine().on_reset();
         return CallbackResult::Keep;
     };
-    let action = lock(&inner.engine).on_key(k, layout, &st.app);
-    if action == Action::None && inner.switch_pending() && retype(&k, layout, &inner.keymap) {
+    let action = inner.session.engine().on_key(k, layout, &st.app);
+    if action == Action::None
+        && inner.switch_pending()
+        && retype(&k, layout, inner.session.keymap())
+    {
         let steps = inject::plan(
             0,
             "",
             Some((keycode, k.shift, k.caps)),
             layout,
-            &inner.keymap,
+            inner.session.keymap(),
+            inject::MAX_UNITS,
         );
         inject::post(&steps, Some(proxy), None, inner.delay_us.load(Relaxed));
         return CallbackResult::Drop;
@@ -321,7 +325,7 @@ fn flags_changed(inner: &Arc<Inner>, st: &mut State, proxy: CGEventTapProxy, ev:
     let cmd = lock(&inner.hotkeys).double_shift(secure);
     match cmd {
         Some(cmd) => command(inner, cmd, proxy),
-        None if secure => lock(&inner.engine).on_reset(),
+        None if secure => inner.session.engine().on_reset(),
         None => {}
     }
 }
@@ -336,7 +340,7 @@ fn command(inner: &Arc<Inner>, cmd: Command, proxy: CGEventTapProxy) {
     match cmd {
         Command::ConvertLast => {
             if let Some(layout) = inner.layout() {
-                let a = lock(&inner.engine).on_convert_last(layout);
+                let a = inner.session.engine().on_convert_last(layout);
                 perform(inner, a, proxy, None);
             }
         }
@@ -375,15 +379,30 @@ fn perform(
             fl.contains(CGEventFlags::CGEventFlagAlphaShift),
         )
     });
-    let steps = inject::plan(delete, &insert, trigger, layout, &inner.keymap);
+    let steps = inject::plan(
+        delete,
+        &insert,
+        trigger,
+        layout,
+        inner.session.keymap(),
+        inject::MAX_UNITS,
+    );
     inject::post(&steps, Some(proxy), original, inner.delay_us.load(Relaxed));
     if let Some(l) = switch_to {
         // The text replaced was typed in the layout before the switch.
         let from_lang = before
             .filter(|&b| b != l)
-            .or_else(|| inner.keymap.langs().iter().copied().find(|&x| x != l))
+            .or_else(|| {
+                inner
+                    .session
+                    .keymap()
+                    .langs()
+                    .iter()
+                    .copied()
+                    .find(|&x| x != l)
+            })
             .unwrap_or(l);
-        let from = inner.keymap.convert(&insert, l, from_lang);
+        let from = inner.session.keymap().convert(&insert, l, from_lang);
         inner.emit(Event::Switched {
             from,
             to: insert,
@@ -404,7 +423,7 @@ fn selection_command(inner: &Arc<Inner>, cmd: Command) {
     struct Selecting(Arc<Inner>);
     impl Drop for Selecting {
         fn drop(&mut self) {
-            lock(&self.0.engine).on_reset();
+            self.0.session.engine().on_reset();
             self.0.selecting.store(false, Relaxed);
         }
     }
@@ -422,7 +441,11 @@ fn selection_command(inner: &Arc<Inner>, cmd: Command) {
                 Command::Transliterate => text::transliterate_ru_en(t),
                 Command::ToggleCase => text::toggle_case(t),
                 _ => {
-                    let (s, l) = text::convert_selection(&inner.keymap, &inner.detector, t);
+                    let (s, l) = text::convert_selection(
+                        inner.session.keymap(),
+                        inner.session.detector(),
+                        t,
+                    );
                     lang = Some(l);
                     s
                 }
@@ -465,7 +488,7 @@ mod tests {
         // What gets typed: the key's char in the cached layout, Shift and Caps Lock applied.
         let caps_g = (5, false, true);
         assert_eq!(
-            inject::plan(0, "", Some(caps_g), Lang::Ru, &km),
+            inject::plan(0, "", Some(caps_g), Lang::Ru, &km, inject::MAX_UNITS),
             [inject::Step::Text("П".encode_utf16().collect())]
         );
     }
