@@ -2,6 +2,7 @@
 
 pub mod detect;
 pub mod engine;
+pub mod hotkey;
 pub mod inject;
 pub mod io;
 pub mod layout;

@@ -1,6 +1,6 @@
 //! Hotkey strings from `Settings` and the double-Shift detector. Pure logic, no system calls.
 
-use tabswitcher_core::settings::Settings;
+use crate::settings::Settings;
 
 pub const SHIFT: u8 = 1;
 pub const CTRL: u8 = 2;
@@ -20,6 +20,7 @@ pub enum Hotkey {
 }
 
 /// `"double:shift"` or `"<mods>+<keycode>"`, mods from cmd, ctrl, opt, shift (at least one).
+/// Keycodes are macOS `kVK_*` on both platforms; on Windows `cmd` is Win and `opt` is Alt.
 /// None for an empty (disabled) or invalid string.
 pub fn parse(s: &str) -> Option<Hotkey> {
     if s == "double:shift" {

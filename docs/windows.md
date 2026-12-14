@@ -1,0 +1,42 @@
+# Windows input layer
+
+Notes for `crates/win` (wave 2, Tasks 39–42). The Task 39 spike has not run: there was no Windows machine. The code follows the plan's defaults, and the questions below stay open until someone measures them on real hardware (Task 45 is the latest point).
+
+## Open spike questions (Task 39)
+
+| # | Question | Default taken | What to measure |
+|---|----------|---------------|-----------------|
+| 1 | `WH_KEYBOARD_LL` callback latency at 8+ chars/s | Callback does no allocation, no UIA and no cross-process call; `SendInput` runs on a worker thread | p50/p99/max of the callback with a ring buffer, as the mac `perf` feature does. Target: p99 ≤ 1 ms |
+| 2 | After the hook swallows a key and a worker calls `SendInput`, can later real keys reach the app before the replacement? | Assumed yes: "buffer and replay" (below) | Type `ghbdtn ` followed by fast keys (10+ chars/s, rollover) in Notepad, Word and Chrome with the replay queue disabled. Count reordered characters. If none are seen in 1000 switches, simplify Task 41 to a plain `SendInput` |
+| 3 | `WM_INPUTLANGCHANGEREQUEST`: where it works, how fast `GetKeyboardLayout(thread)` follows | Wait up to 100 ms; on a miss emit `Event::SwitchFailed` and replace the text anyway | Per app: Notepad, Word, Chrome, Telegram Desktop, Windows Terminal, conhost (`cmd.exe`), VS Code, a UWP window (Settings). Record the delay in ms, or "no switch" |
+| 4 | Private working set of a tray-only Tauri v2 process vs. a bare Win32 tray | Tauri v2 (owner decision, 2026-12-14) | Task Manager "Memory" column after 1 min idle: window never opened; window opened and closed. Threshold: Tauri ≤ 20 MB, else a Win32 tray plus a separate settings process |
+
+## Buffer and replay (Task 41)
+
+While a replacement is in flight, the hook swallows every real key event (down and up, modifiers included) and queues it as `(vk, scan, flags)`, at most 64. The worker sends the replacement (`SendInput`, tagged `TAG`), asks for the layout switch, waits for it, then sends the queued events with the `REPLAY` tag. The hook feeds `REPLAY` events to the engine as user typing; a replayed key that triggers another replacement holds the rest of the batch again. On overflow, or when the queue has been held for more than 500 ms (another hook swallowed a replayed event, a stuck worker), the hook stops holding: events pass straight through and the engine is reset. Order may then break, but no key is lost.
+
+The layout wait (≤ 100 ms) is inside the hold, so the keys typed during a switch reach the app after it. That replaces the mac "retype in the cached layout" path.
+
+## Hotkeys
+
+Keycodes in `settings.toml` are macOS `kVK_*` on both platforms (`crates/win/src/keycodes.rs` maps PC scancodes to them). Modifier names: `cmd` = Win, `opt` = Alt, `ctrl` = Ctrl. Left Ctrl + Right Alt (AltGr) counts as `opt`.
+
+Windows defaults replace the macOS ones, which use Ctrl+Alt (AltGr on PL and DE layouts). The service applies them at start to every hotkey still at its macOS default (`keycodes::windows_hotkeys`, to move into `Settings::default()` in Task 43):
+
+| Command | Default | Keys |
+|---------|---------|------|
+| Convert last word | `double:shift` | Shift, Shift |
+| Convert selection | `shift+113` | Shift+Pause |
+| Transliterate | `opt+107` | Alt+Scroll Lock |
+| Toggle case | `opt+113` | Alt+Pause |
+| Pause | `shift+107` | Shift+Scroll Lock |
+
+Why these: Pause and Scroll Lock are Punto Switcher's keys, so users moving from it know them. Windows, Office, Chrome, Edge and Firefox bind nothing to them with Shift or Alt. Ctrl+Pause is Break in consoles, Ctrl+Scroll Lock can trigger a crash dump, and Win+Pause opens System, so none of those are used. Laptops without these keys need a rebind in settings.
+
+Convert selection, transliterate and toggle case need a clipboard path on Windows. Tasks 40–42 do not include it, so these hotkeys are swallowed and do nothing for now.
+
+## Not covered without hardware
+
+- Pause reaches the hook as scancode 0x45 without the extended flag, Num Lock with it. This is from documentation and not checked.
+- The `REPLAY` ordering under real load, the watchdog under a real `LowLevelHooksTimeout`, and `WM_INPUTLANGCHANGEREQUEST` per app (questions 2 and 3).
+- AltGr characters: the key map has two levels (none, Shift). A third level waits for Task 36.

@@ -4,7 +4,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod ffi;
-pub mod hotkey;
+pub use tabswitcher_core::hotkey;
 mod inject;
 mod input_source;
 pub mod permissions;
