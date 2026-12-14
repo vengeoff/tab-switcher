@@ -17,22 +17,24 @@ const SPACE: u16 = 49;
 const MANUAL_SWITCH: f64 = 0.7;
 /// Share of words (3+ letters) given one typo (`typo`).
 const TYPO_RATE: f64 = 0.03;
-/// Baseline (docs/eval.md, Task 18): (scenario, slice, precision, recall). Bars: recall at most
-/// 0.005 below it, precision at least 0.995 or the baseline where that is lower. `start_right` is
-/// held by its broken counts instead: its ALL and tokens rows have no fixed words (0/0).
-const BASELINE: [(&str, &str, f64, f64); 11] = [
-    ("start_wrong", "ALL", 0.9998, 0.7810),
-    ("start_wrong", "len1-2", 1.0, 0.4476),
-    ("start_wrong", "len>=3", 1.0, 0.9583),
-    ("start_wrong", "tokens", 0.9951, 0.5608),
-    ("mixed", "ALL", 1.0, 0.8354),
-    ("mixed", "len1-2", 1.0, 0.4444),
-    ("mixed", "len>=3", 1.0, 0.9508),
-    ("typo", "ALL", 0.9937, 0.8005),
-    ("typo", "len1-2", 1.0, 0.4670),
-    ("typo", "len>=3", 0.9923, 0.9561),
-    ("typo", "typo", 0.7111, 0.7442),
+/// Recall baseline (docs/eval.md, after the Task 22-24 fixes): (scenario, slice, recall). Bar:
+/// at most 0.005 below it. `start_right` has no wrong words; it is held by its broken counts.
+const BASELINE: [(&str, &str, f64); 11] = [
+    ("start_wrong", "ALL", 0.9202),
+    ("start_wrong", "len1-2", 0.9186),
+    ("start_wrong", "len>=3", 0.9586),
+    ("start_wrong", "tokens", 0.5623),
+    ("mixed", "ALL", 0.8571),
+    ("mixed", "len1-2", 0.5000),
+    ("mixed", "len>=3", 0.9577),
+    ("typo", "ALL", 0.9424),
+    ("typo", "len1-2", 0.9132),
+    ("typo", "len>=3", 0.9561),
+    ("typo", "typo", 0.7442),
 ];
+/// Broken words allowed on any slice of `typo`: typos in the right layout that switch to junk
+/// (13 since Task 18). Every other scenario must break none.
+const TYPO_BROKEN: u32 = 13;
 /// Letter rows of the ISO keyboard as macOS key codes, for adjacent-key typos.
 const ROWS: [&[u16]; 3] = [
     &[12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30],
@@ -487,23 +489,20 @@ fn eval_engine() {
     println!("total {:.1} s", t0.elapsed().as_secs_f64());
 
     // Baseline values are rounded to 4 places: allow half a unit of the last place.
-    for (name, slice, p, r) in BASELINE {
-        let t = &scenarios.iter().find(|s| s.0 == name).unwrap().1.slices[slice];
-        let (tp, tr) = (t.precision(), t.recall());
-        assert!(
-            tp >= p.min(0.995) - 5e-5,
-            "{name} {slice}: precision {tp:.4} < bar"
-        );
+    for (name, slice, r) in BASELINE {
+        let tr = scenarios.iter().find(|s| s.0 == name).unwrap().1.slices[slice].recall();
         assert!(
             tr >= r - 0.005 - 5e-5,
             "{name} {slice}: recall {tr:.4} < {r} - 0.005"
         );
     }
-    // Text typed in the right layout must survive (Global Constraints: `broken = 0` on tokens).
-    let right = &scenarios[0].1.slices;
-    // Tokens too since Task 22 (the Task 18 baseline broke 3).
-    for s in ["len1-2", "len>=3", "tokens"] {
-        assert_eq!(right[s].broken, 0, "start_right broke {s} words");
+    // Precision as broken counts: text the user typed right must survive (Global Constraints:
+    // `broken = 0` on tokens; the Task 18 baseline broke 3).
+    for (name, r) in &scenarios {
+        let max = if *name == "typo" { TYPO_BROKEN } else { 0 };
+        for (slice, t) in &r.slices {
+            assert!(t.broken <= max, "{name} {slice}: {} broken", t.broken);
+        }
     }
 }
 

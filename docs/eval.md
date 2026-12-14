@@ -72,7 +72,7 @@ Counts are deterministic. Total run time in `--release`: 0.4 s (M1 Pro); about 3
 
 `on_key` p99: 3.6–6.3 µs per scenario (wall clock around each call, release, noisy; not asserted).
 
-Since Task 19 the test asserts bars against this baseline for every row except `start_right` (held by its broken counts): recall at most 0.005 below the baseline, precision at least 0.995, or the baseline where it is already lower (`typo` rows).
+Tasks 19–24 asserted bars against this baseline; since the Task 22–24 review the bars are the current table (see Assertions).
 
 What the baseline shows:
 
@@ -110,4 +110,4 @@ Changes since the baseline, per task:
 
 ## Assertions
 
-The test fails when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2`, `len>=3` and, since Task 22, `tokens` (Global Constraints: `broken = 0` on `tokens`; the Task 18 baseline broke 3). The precision and recall bars against the Task 18 baseline are described below its table.
+Recall: every `start_wrong`, `mixed` and `typo` row of the current table is a bar, at most 0.005 below it (`BASELINE` in `eval_engine.rs`). Precision as broken counts: 0 on every slice of `start_right`, `start_wrong` and `mixed` (Global Constraints: `broken = 0` on tokens; the Task 18 baseline broke 3), at most `TYPO_BROKEN` = 13 on `typo` (typos in the right layout that switch to junk). A change that raises recall updates `BASELINE` and this table.
