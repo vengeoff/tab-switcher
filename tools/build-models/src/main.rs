@@ -2,7 +2,8 @@ use fst::MapBuilder;
 use std::collections::BTreeMap;
 use std::{env, fs, io::BufWriter, path::Path};
 use tabswitcher_core::detect::{
-    KEY_FLOOR, KEY_TOP_PREFIX, KEY_TOP_SHORT, KEY_TOP_TINY, TOP_PREFIX, TOP_SHORT, TOP_TINY,
+    KEY_FLOOR, KEY_TOP_PREFIX, KEY_TOP_RETRO, KEY_TOP_SHORT, KEY_TOP_TINY, TOP_PREFIX, TOP_RETRO,
+    TOP_SHORT, TOP_TINY,
 };
 use tabswitcher_core::layout::Lang;
 
@@ -84,15 +85,16 @@ fn trigram_model(words: &[(String, u64)], v: f64) -> BTreeMap<String, u64> {
     out
 }
 
-/// Counts at ranks TOP_TINY, TOP_SHORT and TOP_PREFIX under their service keys, which sort
-/// before every word.
-fn thresholds(words: &[(String, u64)]) -> [(String, u64); 3] {
+/// Counts at ranks TOP_TINY, TOP_SHORT, TOP_PREFIX and TOP_RETRO under their service keys,
+/// which sort before every word.
+fn thresholds(words: &[(String, u64)]) -> [(String, u64); 4] {
     let mut c: Vec<u64> = words.iter().map(|w| w.1).collect();
     c.sort_unstable_by(|a, b| b.cmp(a));
     [
         (KEY_TOP_TINY.into(), c[TOP_TINY - 1]),
         (KEY_TOP_SHORT.into(), c[TOP_SHORT - 1]),
         (KEY_TOP_PREFIX.into(), c[TOP_PREFIX - 1]),
+        (KEY_TOP_RETRO.into(), c[TOP_RETRO - 1]),
     ]
 }
 

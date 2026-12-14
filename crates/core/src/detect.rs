@@ -39,25 +39,30 @@ const FREQ_RATIO_TINY: u64 = 30;
 const PREFIX_MIN: usize = 4;
 /// Early switch: the other reading must start one of the top N dictionary words.
 pub const TOP_PREFIX: usize = 50_000;
+/// Retro fix (Task 24): the short word's reading must be one of the top N words of the target
+/// language and the typed form must not be one of its own.
+pub const TOP_RETRO: usize = 1_000;
 /// Early switch: a typed trigram at least this costly (-log10 P * 1000) marks garbage.
 const PREFIX_TRI_COST: u64 = 3_000;
 
 /// Service keys of the model files (they sort before every word): the unseen-trigram cost in
-/// `*.tri.fst`; the counts at ranks TOP_TINY, TOP_SHORT and TOP_PREFIX in `*.dict.fst`.
+/// `*.tri.fst`; the counts at ranks TOP_TINY, TOP_SHORT, TOP_PREFIX and TOP_RETRO in `*.dict.fst`.
 pub const KEY_FLOOR: &str = "\u{1}";
 pub const KEY_TOP_TINY: &str = "\u{2}";
 pub const KEY_TOP_SHORT: &str = "\u{3}";
 pub const KEY_TOP_PREFIX: &str = "\u{4}";
+pub const KEY_TOP_RETRO: &str = "\u{5}";
 
 pub struct LangModel {
     dict: fst::Map<&'static [u8]>,
     tri: fst::Map<&'static [u8]>,
     /// Cost of an unseen trigram.
     floor: u64,
-    /// Counts at ranks TOP_TINY, TOP_SHORT and TOP_PREFIX.
+    /// Counts at ranks TOP_TINY, TOP_SHORT, TOP_PREFIX and TOP_RETRO.
     top_tiny: u64,
     top_short: u64,
     top_prefix: u64,
+    top_retro: u64,
 }
 
 impl LangModel {
@@ -76,6 +81,7 @@ impl LangModel {
             top_tiny: key(&dict, KEY_TOP_TINY),
             top_short: key(&dict, KEY_TOP_SHORT),
             top_prefix: key(&dict, KEY_TOP_PREFIX),
+            top_retro: key(&dict, KEY_TOP_RETRO),
             dict,
             tri,
         }
@@ -387,6 +393,28 @@ impl Detector {
         } else {
             Keep
         }
+    }
+
+    /// Retro fix (Task 24): `typed`, a short word kept as typed in `typed_lang`, switches along
+    /// with the next word to `to` when `reading` is a top word there and `typed` is not one in
+    /// its own language, nor an exception or a learned word.
+    pub fn retro(
+        &self,
+        typed: &str,
+        typed_lang: Lang,
+        reading: &str,
+        to: Lang,
+        ev: &dyn Evidence,
+    ) -> bool {
+        let top = |w: &str, l| {
+            let m = self.model(l);
+            m.count(w).is_some_and(|c| c >= m.top_retro)
+        };
+        let (t, o) = (typed.to_lowercase(), reading.to_lowercase());
+        top(&o, to)
+            && !top(&t, typed_lang)
+            && !ev.is_exception(&t)
+            && ev.learned(&t, typed_lang) < LEARNED_K
     }
 
     /// Mid-word early switch, only with very high confidence: the typed prefix is garbage that

@@ -66,6 +66,18 @@ fn token_ok(in_token: bool, to: Lang) -> bool {
     !in_token || to.script() == Script::Latin
 }
 
+/// Retro fix (Task 24): at most this many chars in the word before a switched one.
+const RETRO_MAX: usize = 3;
+const SPACE: Key = (49, false, false);
+
+/// `w` becomes `before`, a space and `w`: one word for the replace, undo and convert.
+fn prepend(w: &mut Word, before: &Word) {
+    w.keys
+        .splice(0..0, before.keys.iter().copied().chain([SPACE]));
+    w.typed.insert(0, ' ');
+    w.typed.insert_str(0, &before.typed);
+}
+
 /// Shorter words do not set the context: kept in the wrong layout more often than not (`Ш` is `I`).
 const CTX_MIN: usize = 3;
 
@@ -167,6 +179,8 @@ fn cands<'a>(w: &Word, readings: &'a [(Lang, String)]) -> ([(Lang, &'a str); MAX
 
 /// Lowercase form for learning (outer punctuation stripped); None unless it is a letters-only word.
 fn learn_form(w: &str, lang: Lang) -> Option<String> {
+    // A retro-fixed pair (`я пришёл`) teaches only its last word.
+    let w = w.rsplit(' ').next().unwrap_or(w);
     let (c, ok) = clean(w, lang);
     (ok && !c.is_empty() && !w.chars().any(char::is_numeric)).then_some(c)
 }
@@ -404,6 +418,23 @@ impl Engine {
         }
     }
 
+    /// Retro fix (Task 24): `before`, kept as typed in `lang` and followed by one space, switches
+    /// along with the next word, switched to `to`, when its reading there is a top word.
+    fn retro(&self, before: &Word, one_space: bool, lang: Lang, to: Lang) -> bool {
+        if !one_space
+            || before.is_empty()
+            || before.switched
+            || before.lang != lang
+            || before.len() > RETRO_MAX
+        {
+            return false;
+        }
+        let mut r = String::with_capacity(RETRO_MAX * 4);
+        before.reading(&self.keymap, to, &mut r);
+        self.detector
+            .retro(&before.typed, lang, &r, to, &*self.user)
+    }
+
     fn excluded(&self, app: &str) -> bool {
         self.settings.excluded_apps.iter().any(|a| a == app)
     }
@@ -440,6 +471,12 @@ impl Engine {
         let Some(to) = early else {
             return Action::None;
         };
+        if self.retro(&self.prev, self.tail == " ", self.cur.lang, to) {
+            prepend(&mut self.cur, &self.prev);
+            self.prev.clear();
+            self.tail.clear();
+            self.pending = None;
+        }
         self.undo = Some((self.cur.lang, None));
         self.cur.flip(&self.keymap, to);
         self.cur.switched = true;
@@ -465,29 +502,31 @@ impl Engine {
             }
             return Action::None;
         }
-        self.flush_pending();
-        // The finished word becomes prev; the old prev's buffers serve the next word.
+        // The finished word becomes prev. The old prev, now in cur with `tail` after it, may join
+        // a retro fix; then its buffers serve the next word.
         std::mem::swap(&mut self.cur, &mut self.prev);
-        self.cur.clear();
+        let one_space = self.tail == " ";
         self.tail.clear();
         let w = &mut self.prev;
         fill(&self.keymap, w, &mut self.readings);
-        let delete = w.len();
-        let replace = |insert, switch_to| Action::Replace {
-            delete,
-            insert,
-            switch_to,
-            repost: true,
-        };
         let ar = self.user.autoreplace(&w.typed).or_else(|| {
             self.readings
                 .iter()
                 .filter(|r| r.0 != w.lang)
                 .find_map(|r| self.user.autoreplace(&r.1))
         });
+        let replace = |delete, insert, switch_to| Action::Replace {
+            delete,
+            insert,
+            switch_to,
+            repost: true,
+        };
         if let Some(r) = ar {
+            let delete = w.len();
             w.clear();
-            return replace(r, None);
+            self.cur.clear();
+            self.flush_pending();
+            return replace(delete, r, None);
         }
         let to = if self.settings.auto_switch && !w.switched {
             let (c, n) = cands(w, &self.readings);
@@ -497,13 +536,23 @@ impl Engine {
         } else {
             None
         };
+        // Reported only now: a retro fix takes the previous word back.
+        if to.is_some_and(|to| self.retro(&self.cur, one_space, self.prev.lang, to)) {
+            prepend(&mut self.prev, &self.cur);
+            self.pending = None;
+        } else {
+            self.flush_pending();
+        }
+        self.cur.clear();
+        let w = &mut self.prev;
+        let delete = w.len();
         let (tail, action) = if let Some(to) = to {
             self.undo = Some((w.lang, Some(here)));
             w.flip(&self.keymap, to);
             let there = whitespace(key.0)
                 .or_else(|| key_char(&self.keymap, to, key))
                 .unwrap_or(here);
-            (there, replace(w.typed.clone(), Some(to)))
+            (there, replace(delete, w.typed.clone(), Some(to)))
         } else if let Some(f) =
             two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals && !self.in_token)
         {
@@ -514,7 +563,7 @@ impl Engine {
                 }
             }
             w.typed.clone_from(&f);
-            (here, replace(f, None))
+            (here, replace(delete, f, None))
         } else {
             (here, Action::None)
         };
@@ -1082,6 +1131,46 @@ mod tests {
         assert_eq!(after("hello\n", false), switch);
         assert_eq!(after("hello ", true), Action::None);
         assert_eq!(after("hi ", false), Action::None);
+    }
+
+    #[test]
+    fn short_word_before_a_switched_one_is_fixed_too() {
+        let mut s = Sim::plain();
+        assert_eq!(
+            s.typ("z ghbdtn ", En),
+            with_last(none(9), rep(8, "я привет", Some(Ru), true))
+        );
+        // Only the switched word is reported, never the short one as typed.
+        s.typ("vbh ", En);
+        assert_eq!(s.calls(), [format!("accepted:привет:Ru:{APP}")]);
+        // Not retro-fixed: a reading that is no top word, two spaces, an exception.
+        let fixed = |s: &mut Sim, text: &str| s.typ(text, En).pop().unwrap();
+        let only = rep(6, "привет", Some(Ru), true);
+        assert_eq!(fixed(&mut Sim::plain(), "I ghbdtn "), only);
+        assert_eq!(fixed(&mut Sim::plain(), "z  ghbdtn "), only);
+        let stub = Stub {
+            exc: vec!["z"],
+            ..Stub::default()
+        };
+        let mut s = Sim::new(|s| s.early_switch = false, stub);
+        assert_eq!(fixed(&mut s, "z ghbdtn "), only);
+    }
+
+    #[test]
+    fn undo_after_a_retro_fix_restores_both_words() {
+        let mut s = Sim::plain();
+        s.typ("z ghbdtn ", En);
+        assert_eq!(s.convert(), rep(9, "z ghbdtn ", Some(En), false));
+        assert_eq!(s.calls(), ["undo:ghbdtn:En"]);
+        // Early switch: the short word joins it, and undo restores both.
+        let mut s = Sim::new(|_| {}, Stub::default());
+        assert_eq!(
+            s.typ("z ghbd", En),
+            with_last(none(6), rep(5, "я при", Some(Ru), true))
+        );
+        assert_eq!(s.convert(), rep(6, "z ghbd", Some(En), false));
+        assert_eq!(s.calls(), ["undo:ghbd:En"]);
+        assert_eq!(s.typ("tn ", En), none(3));
     }
 
     #[test]

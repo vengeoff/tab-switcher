@@ -557,6 +557,16 @@ mod sim {
     }
 
     #[test]
+    fn retro_fix_and_its_undo() {
+        let mut s = Sim::new();
+        s.start(Lang::En);
+        keys(&mut s, "я привет ", Lang::Ru);
+        assert_eq!((s.screen.as_str(), s.layout), ("я привет ", Lang::Ru));
+        s.convert();
+        assert_eq!((s.screen.as_str(), s.layout), ("z ghbdtn ", Lang::En));
+    }
+
+    #[test]
     fn sentence_scoring() {
         let mut s = Sim::new();
         let words = [word("привет", Lang::Ru), word("мир", Lang::Ru)];
