@@ -1,4 +1,4 @@
-use crate::layout::{Lang, Script};
+use crate::layout::{KeyMap, Lang, Script};
 use fst::{Automaton, IntoStreamer, Streamer};
 
 static EN_DICT: &[u8] = include_bytes!("../../../assets/models/en.dict.fst");
@@ -44,6 +44,11 @@ pub const TOP_PREFIX: usize = 50_000;
 pub const TOP_RETRO: usize = 1_000;
 /// Early switch: a typed trigram at least this costly (-log10 P * 1000) marks garbage.
 const PREFIX_TRI_COST: u64 = 3_000;
+/// Typo tolerance (Task 25): when neither reading is a dictionary word, a reading of TYPO_MIN to
+/// TYPO_MAX letters one keyboard typo away from a word scores as that word less TYPO_PENALTY.
+const TYPO_MIN: usize = 5;
+const TYPO_MAX: usize = 16;
+const TYPO_PENALTY: f32 = 0.5;
 
 /// Service keys of the model files (they sort before every word): the unseen-trigram cost in
 /// `*.tri.fst`; the counts at ranks TOP_TINY, TOP_SHORT, TOP_PREFIX and TOP_RETRO in `*.dict.fst`.
@@ -130,6 +135,12 @@ impl LangModel {
 pub struct Detector {
     /// Indexed by `Lang as usize`; None for languages not loaded.
     models: Vec<Option<LangModel>>,
+    /// Adjacent keys for typo tolerance; without it only drops, doubles and swaps are tried.
+    keymap: Option<KeyMap>,
+}
+
+fn dict_score(count: u64) -> f32 {
+    DICT_BASE + DICT_W * (count as f32).log10()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,7 +244,51 @@ impl Detector {
             }
             models[l as usize] = Some(LangModel::new(l));
         }
-        Detector { models }
+        Detector {
+            models,
+            keymap: None,
+        }
+    }
+
+    /// The physical layouts, for adjacent-key typos.
+    pub fn set_keymap(&mut self, km: KeyMap) {
+        self.keymap = Some(km);
+    }
+
+    /// Best count of a dictionary word one keyboard typo away from `w`: a letter replaced by
+    /// one on an adjacent key, one letter dropped or doubled (`helo` -> `hello`), two neighbours
+    /// swapped. Not an arbitrary inserted letter (33 lookups per position). At most 9 lookups
+    /// per letter: about 150 for TYPO_MAX. Apostrophes are skipped: the dictionaries store `dont`,
+    /// not `don't`.
+    fn near_count(&self, m: &LangModel, w: &str, lang: Lang) -> Option<u64> {
+        let cs: Vec<char> = w.chars().collect();
+        let mut v = cs.clone();
+        let mut s = String::with_capacity(w.len() + 4);
+        let mut best = None;
+        let mut look = |v: &[char]| {
+            s.clear();
+            s.extend(v.iter().filter(|&&c| c != '\''));
+            best = best.max(m.count(&s));
+        };
+        for (i, &c) in cs.iter().enumerate() {
+            v.remove(i);
+            look(&v);
+            v.insert(i, c);
+            v.insert(i, c);
+            look(&v);
+            v.remove(i);
+            if cs.get(i + 1).is_some_and(|&d| d != c) {
+                v.swap(i, i + 1);
+                look(&v);
+                v.swap(i, i + 1);
+            }
+            for n in self.keymap.iter().flat_map(|km| km.near(lang, c)) {
+                v[i] = n;
+                look(&v);
+            }
+            v[i] = c;
+        }
+        best
     }
 
     /// True when the model of `lang` is loaded.
@@ -264,7 +319,7 @@ impl Detector {
         }
         let m = self.model(lang);
         if let Some(c) = m.count(w) {
-            return DICT_BASE + DICT_W * (c as f32).log10();
+            return dict_score(c);
         }
         if impossible(w, lang) {
             return f32::NEG_INFINITY;
@@ -386,9 +441,28 @@ impl Detector {
         if !t_ok && tn <= ABBR_MAX && o_count.is_none() {
             return Keep;
         }
-        let st = self.score_clean(&t, t_ok, typed_lang) - STRAY * on.saturating_sub(tn) as f32;
-        let so = self.score_clean(&o, o_ok, other_lang) - STRAY * tn.saturating_sub(on) as f32;
-        if so >= MIN_OTHER && so - st > margin(ev, app, other_lang) - ctx_prior(ctx, other_lang) {
+        // Neither reading is a word: a typo in either, the right layout included, still reads as
+        // one. Both readings need TYPO_MIN..=TYPO_MAX letters (`lisy.` must not read `дшыню`).
+        let typo = t_count.is_none()
+            && o_count.is_none()
+            && [tn, on].iter().all(|n| (TYPO_MIN..=TYPO_MAX).contains(n));
+        let near = |w: &str, ok: bool, m: &LangModel, l: Lang| {
+            (typo && ok)
+                .then(|| self.near_count(m, w, l))
+                .flatten()
+                .map_or(f32::NEG_INFINITY, |c| dict_score(c) - TYPO_PENALTY)
+        };
+        let so = self
+            .score_clean(&o, o_ok, other_lang)
+            .max(near(&o, o_ok, om, other_lang))
+            - STRAY * tn.saturating_sub(on) as f32;
+        let stray_t = STRAY * on.saturating_sub(tn) as f32;
+        let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang);
+        let wins = |st: f32| so >= MIN_OTHER && so - st > m;
+        // Switch only if `so` beats both typed scores; the typed typo search runs only then.
+        if wins(self.score_clean(&t, t_ok, typed_lang) - stray_t)
+            && wins(near(&t, t_ok, tm, typed_lang) - stray_t)
+        {
             Switch
         } else {
             Keep
@@ -557,6 +631,29 @@ mod tests {
         assert_eq!(pair(Ctx::default()), Keep);
         assert_eq!(pair(prev(En)), Switch);
         assert_eq!(pair(prev(Ru)), Keep);
+    }
+
+    #[test]
+    fn a_word_with_a_typo_switches_only_from_the_wrong_layout() {
+        let km = KeyMap::us_russian();
+        let mut det = Detector::embedded(Lang::ALL);
+        det.set_keymap(km.clone());
+        let pair = |w: &str, l: Lang, typed_in: Lang| {
+            let (t, o) = (km.convert(w, l, typed_in), km.convert(w, l, flip(typed_in)));
+            det.decide_pair(&t, typed_in, &o, flip(typed_in), &NoEv, "", Ctx::default())
+        };
+        // Trigrams alone keep these: an extra letter, swapped letters, an adjacent key (`o` -> `p`
+        // with the apostrophe the dictionary does not store, `о` -> `л`).
+        for (w, l) in [
+            ("helllo", En),
+            ("thnaks", En),
+            ("dpn't", En),
+            ("хорлшо", Ru),
+        ] {
+            assert!(D.model(l).count(w).is_none(), "{w} is a word");
+            assert_eq!(pair(w, l, flip(l)), Switch, "{w} typed wrong");
+            assert_eq!(pair(w, l, l), Keep, "{w} typed right");
+        }
     }
 
     #[test]

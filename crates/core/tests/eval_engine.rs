@@ -17,20 +17,20 @@ const SPACE: u16 = 49;
 const MANUAL_SWITCH: f64 = 0.7;
 /// Share of words (3+ letters) given one typo (`typo`).
 const TYPO_RATE: f64 = 0.03;
-/// Recall baseline (docs/eval.md, after the Task 22-24 fixes): (scenario, slice, recall). Bar:
+/// Recall baseline (docs/eval.md, after Task 25): (scenario, slice, recall). Bar:
 /// at most 0.005 below it. `start_right` has no wrong words; it is held by its broken counts.
 const BASELINE: [(&str, &str, f64); 11] = [
-    ("start_wrong", "ALL", 0.9202),
-    ("start_wrong", "len1-2", 0.9186),
-    ("start_wrong", "len>=3", 0.9586),
+    ("start_wrong", "ALL", 0.9292),
+    ("start_wrong", "len1-2", 0.9208),
+    ("start_wrong", "len>=3", 0.9722),
     ("start_wrong", "tokens", 0.5623),
     ("mixed", "ALL", 0.8571),
     ("mixed", "len1-2", 0.5000),
     ("mixed", "len>=3", 0.9577),
-    ("typo", "ALL", 0.9424),
-    ("typo", "len1-2", 0.9132),
-    ("typo", "len>=3", 0.9561),
-    ("typo", "typo", 0.7442),
+    ("typo", "ALL", 0.9562),
+    ("typo", "len1-2", 0.9175),
+    ("typo", "len>=3", 0.9745),
+    ("typo", "typo", 0.8095),
 ];
 /// Broken words allowed on any slice of `typo`: typos in the right layout that switch to junk
 /// (13 since Task 18). Every other scenario must break none.
@@ -61,8 +61,8 @@ struct Sim {
     layout: Lang,
     engine: Engine,
     km: KeyMap,
-    /// Duration of every `on_key` call, ns.
-    times: Vec<u32>,
+    /// Duration of every `on_key` call, ns, and whether the key was Space (a word boundary).
+    times: Vec<(u32, bool)>,
 }
 
 impl Sim {
@@ -115,7 +115,8 @@ impl Sim {
         };
         let t = Instant::now();
         let a = self.engine.on_key(k, self.layout, APP);
-        self.times.push(t.elapsed().as_nanos() as u32);
+        self.times
+            .push((t.elapsed().as_nanos() as u32, keycode == SPACE));
         let repost = match a {
             Action::None => true,
             Action::Replace { repost, .. } => {
@@ -371,6 +372,8 @@ struct Report {
     broken: Vec<String>,
     missed: Vec<String>,
     p99_us: f64,
+    /// p99 of Space alone: the word-boundary decision, typo tolerance included.
+    space_p99_us: f64,
 }
 
 /// `start`: start layout for a sentence given its first word's language.
@@ -387,6 +390,7 @@ fn run(
         broken: Vec::new(),
         missed: Vec::new(),
         p99_us: 0.0,
+        space_p99_us: 0.0,
     };
     sim.times.clear();
     for words in data {
@@ -407,8 +411,12 @@ fn run(
             }
         }
     }
-    sim.times.sort_unstable();
-    r.p99_us = sim.times[sim.times.len() * 99 / 100] as f64 / 1000.0;
+    let p99 = |mut t: Vec<u32>| {
+        t.sort_unstable();
+        t[t.len() * 99 / 100] as f64 / 1000.0
+    };
+    r.p99_us = p99(sim.times.iter().map(|t| t.0).collect());
+    r.space_p99_us = p99(sim.times.iter().filter(|t| t.1).map(|t| t.0).collect());
     r
 }
 
@@ -474,7 +482,10 @@ fn eval_engine() {
         }
     }
     for (name, r) in &scenarios {
-        println!("{name}: on_key p99 {:.2} µs", r.p99_us);
+        println!(
+            "{name}: on_key p99 {:.2} µs, Space (word boundary) p99 {:.2} µs",
+            r.p99_us, r.space_p99_us
+        );
     }
     for (name, r) in &scenarios {
         println!("{name}: broken ({}):", r.broken.len());

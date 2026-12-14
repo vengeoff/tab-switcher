@@ -62,8 +62,8 @@ const GLUE: [char; 16] = [
 
 /// Inside a token only a switch to Latin is allowed: URLs, paths and identifiers are Latin, so
 /// `реезыЖ/` (`https:/` typed in RU) is still fixed while `.github/` is never touched.
-fn token_ok(token: &[bool], to: Lang) -> bool {
-    !token.contains(&true) || to.script() == Script::Latin
+fn token_ok(glue: usize, to: Lang) -> bool {
+    glue == 0 || to.script() == Script::Latin
 }
 
 /// Retro fix (Task 24): at most this many chars in the word before a switched one.
@@ -221,8 +221,9 @@ pub struct Engine {
     pending: Option<(String, Lang, String)>,
     /// Keys since the last Space, Tab or Return, true for a GLUE key; backspace pops one. Inside
     /// a token (a GLUE key among them) no auto switch.
-    /// shortcut: `token_ok` scans it, O(keys since whitespace) per word key; a counter if that grows.
     token: Vec<bool>,
+    /// GLUE keys in `token`, so the check per key is O(1).
+    glue: usize,
     /// Language of the last finished letter word in this field (kept, switched or converted):
     /// a prior for the next one. Survives Return, cleared by on_reset.
     ctx: Option<Lang>,
@@ -239,7 +240,7 @@ const _: () = {
 impl Engine {
     pub fn new(
         keymap: KeyMap,
-        detector: Detector,
+        mut detector: Detector,
         settings: Settings,
         user: Box<dyn UserState>,
     ) -> Engine {
@@ -248,6 +249,7 @@ impl Engine {
             keymap.langs().iter().all(|&l| detector.covers(l)),
             "no model for a layout"
         );
+        detector.set_keymap(keymap.clone());
         let readings = keymap.langs().iter().map(|&l| (l, String::new())).collect();
         Engine {
             keymap,
@@ -261,6 +263,7 @@ impl Engine {
             cycle: false,
             pending: None,
             token: Vec::new(),
+            glue: 0,
             ctx: None,
             readings,
         }
@@ -292,7 +295,9 @@ impl Engine {
             return Action::None;
         }
         if k.keycode == BACKSPACE {
-            self.token.pop();
+            if self.token.pop() == Some(true) {
+                self.glue -= 1;
+            }
             if self.cur.typed.pop().is_some() {
                 self.cur.keys.pop();
             } else {
@@ -333,9 +338,11 @@ impl Engine {
                 .iter()
                 .all(|&l| key_char(&self.keymap, l, key).is_some_and(|c| GLUE.contains(&c)));
             self.token.push(glue);
+            self.glue += glue as usize;
             let a = self.boundary(here, key, app);
             if whitespace(k.keycode).is_some() {
                 self.token.clear();
+                self.glue = 0;
             }
             a
         }
@@ -351,6 +358,7 @@ impl Engine {
         self.undo = None;
         self.cycle = false;
         self.token.clear();
+        self.glue = 0;
         self.ctx = None;
     }
 
@@ -477,7 +485,7 @@ impl Engine {
                     &*self.user,
                     ctx(self.ctx),
                 )
-                .filter(|&l| token_ok(&self.token, l))
+                .filter(|&l| token_ok(self.glue, l))
         } else {
             None
         };
@@ -545,7 +553,7 @@ impl Engine {
             let (c, n) = cands(w, &self.readings);
             self.detector
                 .decide(&w.typed, w.lang, &c[..n], &*self.user, app, ctx(self.ctx))
-                .filter(|&l| token_ok(&self.token, l))
+                .filter(|&l| token_ok(self.glue, l))
         } else {
             None
         };
@@ -567,8 +575,8 @@ impl Engine {
                 .or_else(|| key_char(&self.keymap, to, key))
                 .unwrap_or(here);
             (there, replace(delete, w.typed.clone(), Some(to)))
-        } else if let Some(f) = two_capitals(&w.typed)
-            .filter(|_| self.settings.fix_two_capitals && !self.token.contains(&true))
+        } else if let Some(f) =
+            two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals && self.glue == 0)
         {
             // The keys that type the fixed case, so a later convert keeps it.
             for (k, c) in w.keys.iter_mut().zip(f.chars()) {

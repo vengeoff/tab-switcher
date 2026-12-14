@@ -56,8 +56,9 @@ impl Tally {
 
 #[test]
 fn eval() {
-    let det = Detector::embedded(Lang::ALL);
     let km = KeyMap::us_russian();
+    let mut det = Detector::embedded(Lang::ALL);
+    det.set_keymap(km.clone());
     let ev = Defaults::load();
     let rows: Vec<(Lang, &str, bool, &str, String)> = include_str!("data/eval.tsv")
         .lines()
@@ -74,15 +75,19 @@ fn eval() {
         })
         .collect();
 
-    let start = Instant::now();
+    let mut ns: Vec<u128> = Vec::with_capacity(rows.len());
     let got: Vec<bool> = rows
         .iter()
         .map(|(lang, typed, _, _, o)| {
-            det.decide(typed, *lang, &[(other(*lang), o)], &ev, "", Ctx::default())
-                .is_some()
+            let t = Instant::now();
+            let d = det.decide(typed, *lang, &[(other(*lang), o)], &ev, "", Ctx::default());
+            ns.push(t.elapsed().as_nanos());
+            d.is_some()
         })
         .collect();
-    let us = start.elapsed().as_secs_f64() * 1e6 / rows.len() as f64;
+    let us = ns.iter().sum::<u128>() as f64 / 1e3 / rows.len() as f64;
+    ns.sort_unstable();
+    let p99 = ns[ns.len() * 99 / 100] as f64 / 1e3;
 
     let mut all = Tally::default();
     let mut by: BTreeMap<String, Tally> = BTreeMap::new();
@@ -138,7 +143,11 @@ fn eval() {
         );
     }
     println!("early switch: {early_true} switch rows, {early_false} keep rows");
-    println!("decide: {us:.2} µs/word avg over {} rows", rows.len());
+    println!(
+        "decide: {us:.2} µs/word avg, p99 {p99:.2} µs, max {:.2} µs over {} rows",
+        *ns.last().unwrap() as f64 / 1e3,
+        rows.len()
+    );
     println!("misclassified ({}):", wrong.len());
     for w in &wrong {
         println!("  {w}");

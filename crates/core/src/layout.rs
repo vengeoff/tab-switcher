@@ -146,6 +146,16 @@ impl KeyMap {
             .collect()
     }
 
+    /// Letters of `lang` on the keys physically next to the one typing `c` (typo candidates).
+    pub fn near(&self, lang: Lang, c: char) -> impl Iterator<Item = char> + '_ {
+        let k = self.key_for(lang, c).map_or(u16::MAX, |k| k.0);
+        neighbors(k)
+            .into_iter()
+            .flatten()
+            .filter_map(move |n| self.char_for(lang, n, false))
+            .filter(move |&n| lang.is_letter(n))
+    }
+
     /// Fixtures matching macOS ABC + Russian.
     pub fn us_russian() -> KeyMap {
         KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_MAC)])
@@ -165,6 +175,35 @@ impl KeyMap {
             .collect();
         KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_MAC), (Lang::Xx, &xx)])
     }
+}
+
+/// Letter block of the ISO keyboard by rows, as macOS key codes. Each row sits half a key right
+/// of the one above: key `i` touches keys `i` and `i + 1` above and `i - 1` and `i` below.
+const ROWS: [&[u16]; 3] = [
+    &[12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30],
+    &[0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 42],
+    &[6, 7, 8, 9, 11, 45, 46, 43, 47, 44],
+];
+
+/// Keys physically adjacent to `code` in the letter block: left, right, two above, two below.
+pub fn neighbors(code: u16) -> [Option<u16>; 6] {
+    let Some((r, i)) = ROWS
+        .iter()
+        .enumerate()
+        .find_map(|(r, row)| Some((r, row.iter().position(|&k| k == code)?)))
+    else {
+        return [None; 6];
+    };
+    let at = |r: usize, i: usize| ROWS.get(r)?.get(i).copied();
+    let (up, left) = (r.wrapping_sub(1), i.wrapping_sub(1));
+    [
+        at(r, left),
+        at(r, i + 1),
+        at(up, i),
+        at(up, i + 1),
+        at(r + 1, left),
+        at(r + 1, i),
+    ]
 }
 
 // com.apple.keylayout.ABC: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type). Rows: (keycode, unshifted, shifted).
@@ -339,6 +378,18 @@ mod tests {
             assert_eq!(c("ntcn123", Lang::En, Lang::Ru), "тест123");
             assert_eq!(c("a€😀b", Lang::En, Lang::Ru), "ф€😀и");
         }
+    }
+
+    #[test]
+    fn near_keys() {
+        let km = KeyMap::us_russian();
+        let near = |l, c| km.near(l, c).collect::<String>();
+        assert_eq!(near(Lang::En, 'a'), "sqwz");
+        assert_eq!(near(Lang::En, 'g'), "fhtyvb");
+        assert_eq!(near(Lang::En, 'p'), "ol");
+        assert_eq!(near(Lang::Ru, 'в'), "ыаукчс");
+        assert_eq!(near(Lang::Ru, 'ж'), "дэзхю");
+        assert_eq!(near(Lang::En, '1'), "");
     }
 
     #[test]

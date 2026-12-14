@@ -9,7 +9,7 @@ Two harnesses measure correction quality:
 cargo test --release -p tabswitcher-core --test eval_engine -- --nocapture
 ```
 
-The run prints the table below, on_key p99 per scenario, every broken word and the first 20 missed words per scenario.
+The run prints the table below, `on_key` p99 and Space (word boundary) p99 per scenario, every broken word and the first 20 missed words per scenario.
 
 ## Data
 
@@ -80,7 +80,7 @@ What the baseline shows:
 - Short words carry most misses: one-letter words (`I`, `A`, `в`, `и`) are never switched by design, and two-letter words switch only to frequent words. Apostrophe words typed in the Russian layout (`won't` → `цщтэе`, `I'd` → `Шэв`) are missed too.
 - A typo in a word typed in the right layout can trigger a switch to junk (`этк` → `'nr`, `Tpm` → `Езь`): 13 broken words, the only precision loss outside tokens.
 
-## Current (Task 24 and its review fixes)
+## After Task 24 and its review fixes
 
 | scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -107,6 +107,40 @@ Changes since the baseline, per task:
 - Task 22 (never-convert tokens): `start_right` `tokens` broken 3 → 0, `start_wrong` `tokens` broken 1 → 0 (precision 0.9951 → 1.0000, recall 0.5608 → 0.5623). Sentence slices unchanged. A key that types a glue char (`@ / \ _ = & # % + * ~ | < > ^ $`) in every active layout starts a token: no switch at it and none until the next Space, Tab or Return, except a switch to Latin (`реезыЖ/` is `https:/` typed in the Russian layout). EN `@ & ^ $` do not glue in EN/RU: they are RU `" . , ;`, which end Russian words typed in the wrong layout. On ABC + Russian (mac) the keys that glue are `/ _ = +`: EN `% *` are RU `: ;`, `~` is RU `[`, `#` is `№`, and `\ | < >` are RU letters (`ё Ё Б Ю`). On ABC + Russian–PC they are `_ = + % * \ |`, and `/` does not glue (it is RU `.`). Accepted cost: Russian text written with a slash or underscore in the wrong layout stays as typed (`lf/ytn` for `да/нет`, `b/bkb` for `и/или`, `rv/x` for `км/ч`, `_ghbdtn_`). Backspace over a glue key ends the token. `code_like` keeps a word with a digit or, in Latin only, a lowercase-uppercase-lowercase run (`getValue`, `iPhone`); Cyrillic camel case is an identifier typed in the wrong layout (`гыуУааусе`). Digits and Latin camel case keep; a dictionary word in brackets or quotes that the other layout reads as letters (`["derive"]`) yields only to a dictionary word; no two-capitals fix with a digit (`OAuth2`).
 - Task 23 (previous-word language as a prior): no row changes. The engine keeps the language of the last finished word of 3+ letters in the field (reset clears it, Return keeps it); `MARGIN` shrinks by `CTX_BIAS` = 0.5 for a reading in that language. Lowering alone changes nothing up to 0.7 and wins one `mixed` word at 0.8: in these scenarios the previous word has already switched the layout, so a reading in its language rarely competes. Raising `MARGIN` for a word typed in the previous word's language (as the brief proposed) was tried at 0.05–0.5: it removes 1–5 broken `typo` words but loses 1–2 `mixed` words typed in the previous word's layout (`PDF`, `it's`, `Kubernetes` after a Russian word), below the `mixed` recall bar, so it is not applied. The expected `start_wrong` gain does not appear: its misses come before the first switch, where there is no context or only a short word kept in the wrong layout.
 - Task 24 (retro fix of a short word): `start_wrong` `len1-2` recall 0.4476 → 0.9205, `ALL` 0.7811 → 0.9215; `typo` `len1-2` 0.4670 → 0.9156, `ALL` precision 0.9937 → 0.9947; no new broken word anywhere; `mixed` unchanged. When a word switches to `X` (at its boundary or early) and the word before it has at most 3 chars, was kept as typed in the same layout, is followed by exactly one space, reads as one of the top `TOP_RETRO` = 1 000 words of `X`, and its typed form is not a top-1 000 word of its own language, an exception or a learned word, one `Replace` deletes both words and the space and types both in `X` (`z ghbdtn` → `я привет`). The simulator needs no change: `delete` counts the previous word and the space, as the mac layer does. Undo restores both words; learning sees only the switched word. Review fixes: the typed form needs a letter of its own language (`'` → `э`, `;` → `ж` are punctuation), and a typed dictionary word of 2+ letters yields only to a reading `FREQ_RATIO` (1 000) times more frequent, as in `decide_pair` (`ем`/`tv` 22x, `dj`/`во` 22x, `лун`/`key` 160x, `рук`/`her` 270x are kept; 300 is the smallest ratio that keeps them all). Cost: `start_wrong` `len1-2` recall 0.9205 → 0.9186, `typo` `len1-2` 0.9156 → 0.9132. `ye` → `ну` and `YT` → `НЕ` are not retro fixes but the length-2 rule of `decide` (`ну`, `не` typed in EN are common), so they are not in `mixed.txt`. The rank-1 000 count is a new service key (`\u{5}`) in `*.dict.fst`, added to the shipped models from their own word counts (the other three keys recompute to the stored values) and to `build-models`.
+- Task 25 (keyboard-aware typo tolerance): `start_wrong` recall `ALL` 0.9202 → 0.9292, `len>=3` 0.9586 → 0.9722, `len1-2` 0.9186 → 0.9208; `typo` `ALL` 0.9424 → 0.9562, `len>=3` 0.9561 → 0.9745, `len1-2` 0.9132 → 0.9175, slice `typo` 0.7442 (32 of 43) → 0.8095 (34 of 42), +6.5 pp; broken unchanged (0, and 13 on `typo`); `mixed` unchanged; word-level recall 0.9797 → 0.9828 at precision 1.0000. (`wrong` shifts a little: a word fixed at its boundary puts the next words of the sentence in the right layout.) When neither reading is a dictionary word and both have 5–16 letters, `Detector::near_count` looks up every form one keyboard typo away: a letter replaced by the letter of a physically adjacent key in that layout (`layout::neighbors`, the ISO letter block by rows, read through the user's `KeyMap`), a letter dropped, a letter doubled (`helo` → `hello`), two neighbours swapped; no arbitrary inserted letter. Apostrophes are ignored in the lookup: the dictionaries store `dont`, `wont`, `were`, not `don't`. A reading found that way scores `dict_score(count) − TYPO_PENALTY` (0.5) if that beats its trigram score, in the typed layout too, so a typo typed right reads as a word and is kept. At most 9 lookups per letter, about 150 at 16; the typed reading is searched only when the other reading would otherwise win. Most of the `start_wrong` gain is not typos but contractions and hyphen words the dictionary stores without the mark (`Tom's`, `We're`, `won't`, `It'll`, `По-моему`, `что-то` typed in the other layout: one edit away from `toms`, `were`, `wont`, `помоему`), and the short words before them that the retro fix now takes along (`I`, `Я`). The `typo` slice is capped by the eval's typo model: half its typos drop a letter, which only an arbitrary insertion would undo, and its remaining misses are shorter than 5 letters or two edits away (`Пллучше-то`). Both readings must be in the length range: with only the reading's own length, `lisy.` (typed right, 4 letters) broke to `дшыню` (5 letters, near a word). `TYPO_PENALTY` from 0 to 0.5 gives the same counts; 0.75 loses a word-level row, 1.0 loses 3 `start_wrong` words. The engine's token check is now O(1) per key (a glue counter next to the per-key flags), no behaviour change.
+
+## Current (Task 25)
+
+| scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| start_right | ALL | 26 009 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | len1-2 | 5 811 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | len>=3 | 19 574 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | tokens | 624 | 0 | 0 | 0 | 0 | – | – | – |
+| start_wrong | ALL | 26 009 | 5 324 | 4 947 | 377 | 0 | 1.0000 | 0.9292 | 3.24 |
+| start_wrong | len1-2 | 5 811 | 1 578 | 1 453 | 125 | 0 | 1.0000 | 0.9208 | 1.54 |
+| start_wrong | len>=3 | 19 574 | 3 385 | 3 291 | 94 | 0 | 1.0000 | 0.9722 | 3.92 |
+| start_wrong | tokens | 624 | 361 | 203 | 158 | 0 | 1.0000 | 0.5623 | 4.35 |
+| mixed | ALL | 837 | 91 | 78 | 13 | 0 | 1.0000 | 0.8571 | 4.05 |
+| mixed | len1-2 | 188 | 20 | 10 | 10 | 0 | 1.0000 | 0.5000 | 2.00 |
+| mixed | len>=3 | 649 | 71 | 68 | 3 | 0 | 1.0000 | 0.9577 | 4.35 |
+| typo | ALL | 25 385 | 2 537 | 2 426 | 111 | 13 | 0.9947 | 0.9562 | 3.22 |
+| typo | len1-2 | 5 811 | 812 | 745 | 67 | 0 | 1.0000 | 0.9175 | 1.56 |
+| typo | len>=3 | 19 574 | 1 725 | 1 681 | 44 | 13 | 0.9923 | 0.9745 | 3.96 |
+| typo | typo | 574 | 42 | 34 | 8 | 13 | 0.7234 | 0.8095 | 4.56 |
+
+Word-level eval (`eval.rs`): precision 1.0000, recall 0.9797 → 0.9828 (`Ru/held` 0.9257 → 0.9486).
+
+Timing (release, M1 Pro under load average about 10, so noisy; ranges over 3 runs, typo tolerance off → on):
+
+| measure | off | on |
+|---|---:|---:|
+| `on_key` p99 per scenario (`eval_engine`) | 4.0–4.8 µs | 5.2–6.6 µs |
+| Space p99 per scenario, the boundary decision (`eval_engine`) | 3.2–5.1 µs | 10.3–13.5 µs |
+| `decide` p99 over 3 178 rows (`eval.rs`) | 4.9–28.8 µs | 33–39 µs |
+| callback bench p99 (`session.rs`, 2 004 keys) | 4.4–5.1 µs | 4.2–4.7 µs |
+
+Budget: `decide` p99 ≤ 100 µs, Space p99 ≤ 200 µs, bench p99 within +15% of 4.4 µs. The bench types only dictionary words, so it never searches; in the eval the search moves Space p99 from about 4 to about 11 µs, which lifts `on_key` p99 over all keys by about 15%. No cap was needed beyond the length limits.
 
 ## Assertions
 
