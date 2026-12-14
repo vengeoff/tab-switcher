@@ -1,4 +1,4 @@
-use crate::layout::Lang;
+use crate::layout::{Lang, Script};
 use fst::{Automaton, IntoStreamer, Streamer};
 
 static EN_DICT: &[u8] = include_bytes!("../../../assets/models/en.dict.fst");
@@ -170,6 +170,23 @@ pub(crate) fn clean(word: &str, lang: Lang) -> (String, bool) {
     (w.to_string(), ok)
 }
 
+/// Digits, or in Latin a capital between lowercase letters (`getValue`, `iPhone`): never
+/// switched. Identifiers are Latin: Cyrillic camel case is one typed in the wrong layout
+/// (`гыуУааусе` is `useEffect`).
+fn code_like(typed: &str, lang: Lang) -> bool {
+    let latin = lang.script() == Script::Latin;
+    let (mut a, mut b) = (' ', ' ');
+    let mut camel = false;
+    for c in typed.chars() {
+        if c.is_numeric() {
+            return true;
+        }
+        camel |= latin && a.is_lowercase() && b.is_uppercase() && c.is_lowercase();
+        (a, b) = (b, c);
+    }
+    camel
+}
+
 /// Letter patterns that no word outside the dictionary has.
 fn impossible(w: &str, lang: Lang) -> bool {
     let mut it = w.chars();
@@ -303,7 +320,7 @@ impl Detector {
         app: &str,
     ) -> Decision {
         use Decision::*;
-        if typed.chars().any(char::is_numeric) {
+        if code_like(typed, typed_lang) {
             return Keep;
         }
         let ((t, t_ok), (o, o_ok)) = (clean(typed, typed_lang), clean(other, other_lang));
@@ -339,6 +356,11 @@ impl Detector {
         if t_count.is_some() && tn >= on {
             return if rarer(FREQ_RATIO) { Switch } else { Keep };
         }
+        // Brackets or quotes around a typed dictionary word are letters in the other layout
+        // (`["derive"]` reads `хЭвукшмуЭъ`): only a dictionary word there wins.
+        if t_count.is_some() && tn >= 3 && o_count.is_none() {
+            return Keep;
+        }
         if !t_ok && tn <= ABBR_MAX && o_count.is_none() {
             return Keep;
         }
@@ -363,7 +385,7 @@ impl Detector {
         ctx: Ctx,
     ) -> Option<Lang> {
         let n = typed.chars().count();
-        if n < PREFIX_MIN || typed.chars().any(char::is_numeric) {
+        if n < PREFIX_MIN || code_like(typed, typed_lang) {
             return None;
         }
         // Both readings must be pure letters: no stripping, nothing implausible (so typed has >= PREFIX_MIN letters).
@@ -466,6 +488,14 @@ mod tests {
     #[test]
     fn digit_keeps() {
         assert_eq!(d("ntcn1", En, "тест1"), Keep);
+    }
+
+    #[test]
+    fn latin_camel_case_keeps() {
+        assert_eq!(d("ghbDtn", En, "приВет"), Keep);
+        assert!(pre("ghbd", En, "прив", &NoEv) && !pre("gHbd", En, "пРив", &NoEv));
+        // Cyrillic camel case is an identifier typed in the wrong layout.
+        assert_eq!(d("гыуУааусе", Ru, "useEffect"), Switch);
     }
 
     #[test]
@@ -621,6 +651,8 @@ mod tests {
         assert_eq!(d(";tyf", En, "жена"), Switch);
         assert_eq!(d("hello,", En, "руддщб"), Keep);
         assert_eq!(d("ok.", En, "щлю"), Keep);
+        // A dictionary word in brackets and quotes yields only to a dictionary word.
+        assert_eq!(d("[\"derive\"]", En, "хЭвукшмуЭъ"), Keep);
     }
 
     #[test]

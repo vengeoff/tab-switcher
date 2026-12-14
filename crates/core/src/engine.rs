@@ -1,5 +1,5 @@
 use crate::detect::{Ctx, Detector, Evidence, clean};
-use crate::layout::{KeyMap, Lang, MAX_LANGS};
+use crate::layout::{KeyMap, Lang, MAX_LANGS, Script};
 use crate::settings::Settings;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,6 +50,20 @@ fn whitespace(keycode: u16) -> Option<char> {
         36 | 76 => Some('\n'),
         _ => None,
     }
+}
+
+/// Non-letter chars that glue a token together (URLs, paths, e-mails, identifiers): no switch
+/// at them, and none until the next Space, Tab or Return. A key glues only when every active
+/// layout types one of them: EN `@ & ^ $` are RU `" . , ;`, sentence punctuation that ends a
+/// word typed in the wrong layout (`ghbdtn^` is `привет,`).
+const GLUE: [char; 16] = [
+    '@', '/', '\\', '_', '=', '&', '#', '%', '+', '*', '~', '|', '<', '>', '^', '$',
+];
+
+/// Inside a token only a switch to Latin is allowed: URLs, paths and identifiers are Latin, so
+/// `реезыЖ/` (`https:/` typed in RU) is still fixed while `.github/` is never touched.
+fn token_ok(in_token: bool, to: Lang) -> bool {
+    !in_token || to.script() == Script::Latin
 }
 
 /// A key as pressed: (keycode, shift, caps lock).
@@ -147,7 +161,7 @@ fn learn_form(w: &str, lang: Lang) -> Option<String> {
     (ok && !c.is_empty() && !w.chars().any(char::is_numeric)).then_some(c)
 }
 
-/// `ПРивет` -> `Привет`; at least 2 lowercase letters after, so `IDs`, `PCs` stay.
+/// `ПРивет` -> `Привет`; at least 2 lowercase letters after, so `IDs`, `PCs` stay; no digits (`OAuth2`).
 fn two_capitals(w: &str) -> Option<String> {
     let mut it = w.chars();
     let (a, b) = (it.next()?, it.next()?);
@@ -155,7 +169,7 @@ fn two_capitals(w: &str) -> Option<String> {
     (a.is_uppercase()
         && b.is_uppercase()
         && rest.chars().filter(|c| c.is_lowercase()).count() >= 2
-        && !rest.chars().any(char::is_uppercase))
+        && !rest.chars().any(|c| c.is_uppercase() || c.is_numeric()))
     .then(|| format!("{a}{}{rest}", b.to_lowercase()))
 }
 
@@ -176,6 +190,8 @@ pub struct Engine {
     cycle: bool,
     /// Last completed word (learn form, lang, app); accepted at the next word boundary or reset.
     pending: Option<(String, Lang, String)>,
+    /// Inside a token (a GLUE char since the last Space, Tab or Return): no auto switch.
+    in_token: bool,
     /// Scratch buffers, one per active layout: the word read in that layout.
     readings: Vec<(Lang, String)>,
 }
@@ -210,6 +226,7 @@ impl Engine {
             undo: None,
             cycle: false,
             pending: None,
+            in_token: false,
             readings,
         }
     }
@@ -272,7 +289,17 @@ impl Engine {
         if letter || here.is_numeric() || (!self.cur.is_empty() && matches!(here, '\'' | '-')) {
             self.push(here, key, layout)
         } else {
-            self.boundary(here, key, app)
+            // A letter in no layout here: `/` in `src/main.rs` glues, `,` (RU `б`) never gets here.
+            self.in_token |= self
+                .keymap
+                .langs()
+                .iter()
+                .all(|&l| key_char(&self.keymap, l, key).is_some_and(|c| GLUE.contains(&c)));
+            let a = self.boundary(here, key, app);
+            if whitespace(k.keycode).is_some() {
+                self.in_token = false;
+            }
+            a
         }
     }
 
@@ -285,6 +312,7 @@ impl Engine {
         self.prev.clear();
         self.undo = None;
         self.cycle = false;
+        self.in_token = false;
     }
 
     /// Converts the current word (or the previous one with its tail): right after an auto
@@ -381,13 +409,15 @@ impl Engine {
         let early = if s.auto_switch && s.early_switch && !self.cur.switched && self.cur.len() > 3 {
             fill(&self.keymap, &self.cur, &mut self.readings);
             let (c, n) = cands(&self.cur, &self.readings);
-            self.detector.decide_prefix(
-                &self.cur.typed,
-                self.cur.lang,
-                &c[..n],
-                &*self.user,
-                Ctx::default(),
-            )
+            self.detector
+                .decide_prefix(
+                    &self.cur.typed,
+                    self.cur.lang,
+                    &c[..n],
+                    &*self.user,
+                    Ctx::default(),
+                )
+                .filter(|&l| token_ok(self.in_token, l))
         } else {
             None
         };
@@ -447,6 +477,7 @@ impl Engine {
             let (c, n) = cands(w, &self.readings);
             self.detector
                 .decide(&w.typed, w.lang, &c[..n], &*self.user, app, Ctx::default())
+                .filter(|&l| token_ok(self.in_token, l))
         } else {
             None
         };
@@ -457,7 +488,9 @@ impl Engine {
                 .or_else(|| key_char(&self.keymap, to, key))
                 .unwrap_or(here);
             (there, replace(w.typed.clone(), Some(to)))
-        } else if let Some(f) = two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals) {
+        } else if let Some(f) =
+            two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals && !self.in_token)
+        {
             // The keys that type the fixed case, so a later convert keeps it.
             for (k, c) in w.keys.iter_mut().zip(f.chars()) {
                 if let Some((code, shift)) = self.keymap.key_for(w.lang, c) {
@@ -982,6 +1015,30 @@ mod tests {
         let mut want = none(8);
         want[6] = rep(6, "привет", Some(Ru), true);
         assert_eq!(s.typ("ghbdtn& ", En), want);
+    }
+
+    #[test]
+    fn no_switch_inside_a_token_until_whitespace() {
+        let mut s = Sim::plain();
+        // `/` and `_` type themselves in both layouts: they glue a token.
+        assert_eq!(s.typ("ghbdtn/ghbdtn_ghbdtn ", En), none(21));
+        assert_eq!(
+            s.typ("ghbdtn ", En),
+            with_last(none(7), rep(6, "привет", Some(Ru), true))
+        );
+        // No early switch inside a token either.
+        let mut s = Sim::new(|_| {}, Stub::default());
+        assert_eq!(s.typ("a/ghbdtn ", En), none(9));
+        // A Latin token typed in the Russian layout is still fixed.
+        let mut s = Sim::plain();
+        s.layout = Ru;
+        assert_eq!(
+            s.typ("hello/", En),
+            with_last(none(6), rep(5, "hello", Some(En), true))
+        );
+        // No two-capitals fix with a digit or inside a token.
+        let mut s = Sim::plain();
+        assert_eq!(s.typ("OAuth2 a/HEllo ", En), none(15));
     }
 
     #[test]

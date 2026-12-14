@@ -17,8 +17,6 @@ const SPACE: u16 = 49;
 const MANUAL_SWITCH: f64 = 0.7;
 /// Share of words (3+ letters) given one typo (`typo`).
 const TYPO_RATE: f64 = 0.03;
-/// Baseline: tokens typed in the right layout that the engine breaks (see `eval_engine`).
-const TOKENS_BROKEN: u32 = 3;
 /// Baseline (docs/eval.md, Task 18): (scenario, slice, precision, recall). Bars: recall at most
 /// 0.005 below it, precision at least 0.995 or the baseline where that is lower. `start_right` is
 /// held by its broken counts instead: its ALL and tokens rows have no fixed words (0/0).
@@ -501,16 +499,12 @@ fn eval_engine() {
             "{name} {slice}: recall {tr:.4} < {r} - 0.005"
         );
     }
-    // Text typed in the right layout must survive. Baseline exception: the engine breaks
-    // TOKENS_BROKEN tokens (docs/eval.md); later tasks bring it to 0, never above.
+    // Text typed in the right layout must survive (Global Constraints: `broken = 0` on tokens).
     let right = &scenarios[0].1.slices;
-    for s in ["len1-2", "len>=3"] {
+    // Tokens too since Task 22 (the Task 18 baseline broke 3).
+    for s in ["len1-2", "len>=3", "tokens"] {
         assert_eq!(right[s].broken, 0, "start_right broke {s} words");
     }
-    assert!(
-        right["tokens"].broken <= TOKENS_BROKEN,
-        "start_right broke tokens"
-    );
 }
 
 mod sim {

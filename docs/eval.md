@@ -80,6 +80,32 @@ What the baseline shows:
 - Short words carry most misses: one-letter words (`I`, `A`, `в`, `и`) are never switched by design, and two-letter words switch only to frequent words. Apostrophe words typed in the Russian layout (`won't` → `цщтэе`, `I'd` → `Шэв`) are missed too.
 - A typo in a word typed in the right layout can trigger a switch to junk (`этк` → `'nr`, `Tpm` → `Езь`): 13 broken words, the only precision loss outside tokens.
 
+## Current (Task 22)
+
+| scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| start_right | ALL | 26 009 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | len1-2 | 5 811 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | len>=3 | 19 574 | 0 | 0 | 0 | 0 | – | – | – |
+| start_right | tokens | 624 | 0 | 0 | 0 | 0 | – | – | – |
+| start_wrong | ALL | 26 009 | 5 373 | 4 197 | 1 176 | 0 | 1.0000 | 0.7811 | 3.61 |
+| start_wrong | len1-2 | 5 811 | 1 584 | 709 | 875 | 0 | 1.0000 | 0.4476 | 2.09 |
+| start_wrong | len>=3 | 19 574 | 3 428 | 3 285 | 143 | 0 | 1.0000 | 0.9583 | 3.89 |
+| start_wrong | tokens | 624 | 361 | 203 | 158 | 0 | 1.0000 | 0.5623 | 4.35 |
+| mixed | ALL | 720 | 79 | 66 | 13 | 0 | 1.0000 | 0.8354 | 4.08 |
+| mixed | len1-2 | 156 | 18 | 8 | 10 | 0 | 1.0000 | 0.4444 | 2.00 |
+| mixed | len>=3 | 564 | 61 | 58 | 3 | 0 | 1.0000 | 0.9508 | 4.36 |
+| typo | ALL | 25 385 | 2 571 | 2 058 | 513 | 13 | 0.9937 | 0.8005 | 3.58 |
+| typo | len1-2 | 5 811 | 818 | 382 | 436 | 0 | 1.0000 | 0.4670 | 2.08 |
+| typo | len>=3 | 19 574 | 1 753 | 1 676 | 77 | 13 | 0.9923 | 0.9561 | 3.93 |
+| typo | typo | 574 | 43 | 32 | 11 | 13 | 0.7111 | 0.7442 | 4.50 |
+
+`on_key` p99: 4.0–5.5 µs per scenario.
+
+Changes since the baseline, per task:
+
+- Task 22 (never-convert tokens): `start_right` `tokens` broken 3 → 0, `start_wrong` `tokens` broken 1 → 0 (precision 0.9951 → 1.0000, recall 0.5608 → 0.5623). Sentence slices unchanged. A key that types a glue char (`@ / \ _ = & # % + * ~ | < > ^ $`) in every active layout starts a token: no switch at it and none until the next Space, Tab or Return, except a switch to Latin (`реезыЖ/` is `https:/` typed in the Russian layout). EN `@ & ^ $` do not glue in EN/RU: they are RU `" . , ;`, which end Russian words typed in the wrong layout. Digits and Latin camel case (`getValue`) keep; a dictionary word in brackets or quotes that the other layout reads as letters (`["derive"]`) yields only to a dictionary word; no two-capitals fix with a digit (`OAuth2`).
+
 ## Assertions
 
-The test fails when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2` and `len>=3`, and at most `TOKENS_BROKEN` = 3 (the baseline) on `tokens`. `TOKENS_BROKEN` stays at 3 until Task 22 brings it to 0 (Global Constraints: `broken = 0` on `tokens`); no task may raise it. The precision and recall bars against the baseline are described below the table.
+The test fails when text typed in the right layout is damaged: `start_right` `broken` must be 0 on `len1-2`, `len>=3` and, since Task 22, `tokens` (Global Constraints: `broken = 0` on `tokens`; the Task 18 baseline broke 3). The precision and recall bars against the Task 18 baseline are described below its table.
