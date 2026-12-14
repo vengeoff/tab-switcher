@@ -109,22 +109,32 @@ fn eval() {
     }
 
     // Early switch: every prefix of len >= 3 of a row that must be kept is a false early switch.
-    let (mut early_false, mut early_true) = (0, 0);
+    // Probed twice: without context, and with the previous word in the reading's language (the
+    // cheaper trigram bar of Task 26). Index 0 and 1 of the counts.
+    let (mut early_false, mut early_true) = ([0; 2], [0; 2]);
     for (lang, typed, expected, _, o) in &rows {
         let (t, o): (Vec<char>, Vec<char>) = (typed.chars().collect(), o.chars().collect());
-        for n in 3..t.len() {
-            let (tp, op): (String, String) = (t[..n].iter().collect(), o[..n].iter().collect());
-            if det
-                .decide_prefix(&tp, *lang, &[(other(*lang), &op)], &ev, Ctx::default())
-                .is_some()
-            {
-                if *expected {
-                    early_true += 1
-                } else {
-                    early_false += 1;
-                    wrong.push(format!("{lang:?}\t{tp}…\t{op}…\tearly switch in {typed}"))
+        for (i, prev) in [None, Some(other(*lang))].into_iter().enumerate() {
+            let ctx = Ctx {
+                prev,
+                ..Ctx::default()
+            };
+            for n in 3..t.len() {
+                let (tp, op): (String, String) = (t[..n].iter().collect(), o[..n].iter().collect());
+                if det
+                    .decide_prefix(&tp, *lang, &[(other(*lang), &op)], &ev, ctx)
+                    .is_some()
+                {
+                    if *expected {
+                        early_true[i] += 1
+                    } else {
+                        early_false[i] += 1;
+                        wrong.push(format!(
+                            "{lang:?}\t{tp}…\t{op}…\tearly switch in {typed} (prev {prev:?})"
+                        ))
+                    }
+                    break;
                 }
-                break;
             }
         }
     }
@@ -142,7 +152,10 @@ fn eval() {
             t.recall()
         );
     }
-    println!("early switch: {early_true} switch rows, {early_false} keep rows");
+    println!(
+        "early switch: {} switch rows, {} keep rows; previous word in the other language: {} and {}",
+        early_true[0], early_false[0], early_true[1], early_false[1]
+    );
     println!(
         "decide: {us:.2} µs/word avg, p99 {p99:.2} µs, max {:.2} µs over {} rows",
         *ns.last().unwrap() as f64 / 1e3,
@@ -154,5 +167,9 @@ fn eval() {
     }
     assert!(all.precision() >= 0.995, "precision {:.4}", all.precision());
     assert!(all.recall() >= 0.95, "recall {:.4}", all.recall());
-    assert_eq!(early_false, 0, "early switch on a word that must be kept");
+    assert_eq!(
+        early_false,
+        [0, 0],
+        "early switch on a word that must be kept"
+    );
 }

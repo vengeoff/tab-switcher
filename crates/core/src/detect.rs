@@ -44,6 +44,8 @@ pub const TOP_PREFIX: usize = 50_000;
 pub const TOP_RETRO: usize = 1_000;
 /// Early switch: a typed trigram at least this costly (-log10 P * 1000) marks garbage.
 const PREFIX_TRI_COST: u64 = 3_000;
+/// The same with the previous word in the reading's language (Task 26).
+const PREFIX_TRI_COST_CTX: u64 = 2_000;
 /// Typo tolerance (Task 25): when neither reading is a dictionary word, a reading of TYPO_MIN to
 /// TYPO_MAX letters one keyboard typo away from a word scores as that word less TYPO_PENALTY.
 const TYPO_MIN: usize = 5;
@@ -516,7 +518,7 @@ impl Detector {
         ctx: Ctx,
     ) -> Option<Lang> {
         let n = typed.chars().count();
-        if n < PREFIX_MIN || code_like(typed, typed_lang) {
+        if ctx.strict || n < PREFIX_MIN || code_like(typed, typed_lang) {
             return None;
         }
         // Both readings must be pure letters: no stripping, nothing implausible (so typed has >= PREFIX_MIN letters).
@@ -535,22 +537,30 @@ impl Detector {
             return None;
         }
         let tm = self.model(typed_lang);
-        if !((impossible(&t, typed_lang) || tm.costs(&t, false).1 >= PREFIX_TRI_COST)
-            && !tm.has_prefix(&t, 0))
-        {
+        let cost = tm.costs(&t, false).1;
+        // The previous word's language, when one of the readings: a cheaper trigram marks garbage.
+        let prev = ctx
+            .prev
+            .filter(|&p| p != typed_lang && cands.iter().any(|c| c.0 == p));
+        let garbage = impossible(&t, typed_lang) || cost >= PREFIX_TRI_COST;
+        if !(garbage || prev.is_some() && cost >= PREFIX_TRI_COST_CTX) || tm.has_prefix(&t, 0) {
             return None;
         }
         let starts_word = |l, o: &str| {
             let om = self.model(l);
             o != typed && letters(o, l).is_some_and(|o| om.has_prefix(&o, om.top_prefix))
         };
+        let prev_starts =
+            || prev.filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)));
+        if !garbage {
+            return prev_starts();
+        }
         let mut sw = cands.iter().filter(|&&(l, o)| starts_word(l, o));
         let first = sw.next()?.0;
         if sw.next().is_none() {
             return Some(first);
         }
-        ctx.prev
-            .filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)))
+        prev_starts()
     }
 }
 
@@ -902,6 +912,31 @@ mod tests {
             ..Ev::default()
         };
         assert!(!pre("ghbd", En, "прив", &ev));
+    }
+
+    #[test]
+    fn prefix_bar_is_lower_after_a_word_in_the_readings_language() {
+        let p = |prev, strict| {
+            D.decide_prefix("цуул", Ru, &[(En, "week")], &NoEv, Ctx { prev, strict })
+        };
+        assert_eq!(p(None, false), None);
+        assert_eq!(p(Some(Ru), false), None);
+        assert_eq!(p(Some(En), false), Some(En));
+        // A strict app never switches early.
+        assert_eq!(p(Some(En), true), None);
+        assert_eq!(
+            D.decide_prefix(
+                "ghbd",
+                En,
+                &[(Ru, "прив")],
+                &NoEv,
+                Ctx {
+                    prev: None,
+                    strict: true
+                }
+            ),
+            None
+        );
     }
 
     #[test]
