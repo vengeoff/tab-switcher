@@ -109,8 +109,8 @@ fn eval() {
     }
 
     // Early switch: every prefix of len >= 3 of a row that must be kept is a false early switch.
-    // Probed twice: without context, and with the previous word in the reading's language (the
-    // cheaper trigram bar of Task 26). Index 0 and 1 of the counts.
+    // Probed twice: without context, and with the previous word in the reading's language (as
+    // right after a manual switch). Index 0 and 1 of the counts.
     let (mut early_false, mut early_true) = ([0; 2], [0; 2]);
     for (lang, typed, expected, _, o) in &rows {
         let (t, o): (Vec<char>, Vec<char>) = (typed.chars().collect(), o.chars().collect());

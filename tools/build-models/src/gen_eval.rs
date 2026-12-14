@@ -154,6 +154,31 @@ const HAND: &[(&str, &str, &str)] = &[
     ("ru", "где", "keep"),
     ("ru", "рун", "switch"),
     ("ru", "ину", "switch"),
+    // Task 25 review: words missing from the dictionary (names, rare English) and right-layout
+    // typos must stay, at the boundary and early.
+    ("ru", "Шойгу", "keep"),
+    ("ru", "Пескова", "keep"),
+    ("ru", "Хабаровчанка", "keep"),
+    ("en", "Ryzen", "keep"),
+    ("en", "Nvidia", "keep"),
+    ("en", "Zelenskyy", "keep"),
+    ("en", "hexyl", "keep"),
+    ("en", "lyrate", "keep"),
+    ("en", "enregister", "keep"),
+    ("en", "abwab", "keep"),
+    ("en", "acerb", "keep"),
+    ("en", "ceibo", "keep"),
+    ("en", "chyle", "keep"),
+    ("en", "enzym", "keep"),
+    ("en", "fibry", "keep"),
+    ("en", "cntrolled", "keep"),
+    ("en", "thnaks", "keep"),
+    ("en", "becuse", "keep"),
+    ("ru", "дучшее", "keep"),
+    ("ru", "фтографий", "keep"),
+    ("ru", "сегодгя", "keep"),
+    ("ru", "спасибл", "keep"),
+    ("ru", "хорлшо", "keep"),
 ];
 
 /// splitmix64: dependency-free and stable across Rust versions.

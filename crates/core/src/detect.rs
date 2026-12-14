@@ -44,13 +44,11 @@ pub const TOP_PREFIX: usize = 50_000;
 pub const TOP_RETRO: usize = 1_000;
 /// Early switch: a typed trigram at least this costly (-log10 P * 1000) marks garbage.
 const PREFIX_TRI_COST: u64 = 3_000;
-/// The same with the previous word in the reading's language (Task 26).
-const PREFIX_TRI_COST_CTX: u64 = 2_000;
 /// Typo tolerance (Task 25): when neither reading is a dictionary word, a reading of TYPO_MIN to
 /// TYPO_MAX letters one keyboard typo away from a word scores as that word less TYPO_PENALTY.
 const TYPO_MIN: usize = 5;
 const TYPO_MAX: usize = 16;
-const TYPO_PENALTY: f32 = 0.5;
+const TYPO_PENALTY: f32 = 2.0;
 
 /// Service keys of the model files (they sort before every word): the unseen-trigram cost in
 /// `*.tri.fst`; the counts at ranks TOP_TINY, TOP_SHORT, TOP_PREFIX and TOP_RETRO in `*.dict.fst`.
@@ -260,8 +258,10 @@ impl Detector {
     /// Best count of a dictionary word one keyboard typo away from `w`: a letter replaced by
     /// one on an adjacent key, one letter dropped or doubled (`helo` -> `hello`), two neighbours
     /// swapped. Not an arbitrary inserted letter (33 lookups per position). At most 9 lookups
-    /// per letter: about 150 for TYPO_MAX. Apostrophes are skipped: the dictionaries store `dont`,
-    /// not `don't`.
+    /// per letter: about 150 for TYPO_MAX. Only top-TOP_SHORT words count: a subtitle-junk
+    /// word nearby would make a right word missing from the dictionary read as a word in the
+    /// other layout (`Шойгу` -> `Ijque`, `Ryzen` -> `кнут`), or garbage typed in the wrong
+    /// layout read as one (`hsdrt`). Apostrophes are skipped: the dictionaries store `dont`.
     fn near_count(&self, m: &LangModel, w: &str, lang: Lang) -> Option<u64> {
         let cs: Vec<char> = w.chars().collect();
         let mut v = cs.clone();
@@ -270,7 +270,7 @@ impl Detector {
         let mut look = |v: &[char]| {
             s.clear();
             s.extend(v.iter().filter(|&&c| c != '\''));
-            best = best.max(m.count(&s));
+            best = best.max(m.count(&s).filter(|&c| c >= m.top_short));
         };
         for (i, &c) in cs.iter().enumerate() {
             v.remove(i);
@@ -321,6 +321,12 @@ impl Detector {
         }
         let m = self.model(lang);
         if let Some(c) = m.count(w) {
+            return dict_score(c);
+        }
+        // Contractions and hyphen words are stored without the mark (`were`, `wont`, `чтото`).
+        if w.contains(['\'', '-'])
+            && let Some(c) = m.count(&w.replace(['\'', '-'], ""))
+        {
             return dict_score(c);
         }
         if impossible(w, lang) {
@@ -537,30 +543,22 @@ impl Detector {
             return None;
         }
         let tm = self.model(typed_lang);
-        let cost = tm.costs(&t, false).1;
-        // The previous word's language, when one of the readings: a cheaper trigram marks garbage.
-        let prev = ctx
-            .prev
-            .filter(|&p| p != typed_lang && cands.iter().any(|c| c.0 == p));
-        let garbage = impossible(&t, typed_lang) || cost >= PREFIX_TRI_COST;
-        if !(garbage || prev.is_some() && cost >= PREFIX_TRI_COST_CTX) || tm.has_prefix(&t, 0) {
+        if !((impossible(&t, typed_lang) || tm.costs(&t, false).1 >= PREFIX_TRI_COST)
+            && !tm.has_prefix(&t, 0))
+        {
             return None;
         }
         let starts_word = |l, o: &str| {
             let om = self.model(l);
             o != typed && letters(o, l).is_some_and(|o| om.has_prefix(&o, om.top_prefix))
         };
-        let prev_starts =
-            || prev.filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)));
-        if !garbage {
-            return prev_starts();
-        }
         let mut sw = cands.iter().filter(|&&(l, o)| starts_word(l, o));
         let first = sw.next()?.0;
         if sw.next().is_none() {
             return Some(first);
         }
-        prev_starts()
+        ctx.prev
+            .filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)))
     }
 }
 
@@ -663,6 +661,37 @@ mod tests {
             assert!(D.model(l).count(w).is_none(), "{w} is a word");
             assert_eq!(pair(w, l, flip(l)), Switch, "{w} typed wrong");
             assert_eq!(pair(w, l, l), Keep, "{w} typed right");
+        }
+    }
+
+    #[test]
+    fn a_right_word_missing_from_the_dictionary_keeps() {
+        let km = KeyMap::us_russian();
+        let mut det = Detector::embedded(Lang::ALL);
+        det.set_keymap(km.clone());
+        // `Ijque` and `Княут` (`кнут`) are a typo away from subtitle junk and rare words.
+        for (w, l) in [
+            ("Шойгу", Ru),
+            ("Ryzen", En),
+            ("hexyl", En),
+            ("lyrate", En),
+            ("enregister", En),
+            ("acerb", En),
+            ("дучшее", Ru),
+            ("cntrolled", En),
+        ] {
+            let o = km.convert(w, l, flip(l));
+            for prev in [None, Some(flip(l))] {
+                let ctx = Ctx {
+                    prev,
+                    strict: false,
+                };
+                assert_eq!(
+                    det.decide(w, l, &[(flip(l), &o)], &NoEv, "", ctx),
+                    None,
+                    "{w}"
+                );
+            }
         }
     }
 
@@ -915,15 +944,18 @@ mod tests {
     }
 
     #[test]
-    fn prefix_bar_is_lower_after_a_word_in_the_readings_language() {
-        let p = |prev, strict| {
-            D.decide_prefix("цуул", Ru, &[(En, "week")], &NoEv, Ctx { prev, strict })
+    fn strict_app_never_switches_early() {
+        let p = |prev| {
+            let ctx = Ctx {
+                prev,
+                strict: false,
+            };
+            D.decide_prefix("цуул", Ru, &[(En, "week")], &NoEv, ctx)
         };
-        assert_eq!(p(None, false), None);
-        assert_eq!(p(Some(Ru), false), None);
-        assert_eq!(p(Some(En), false), Some(En));
-        // A strict app never switches early.
-        assert_eq!(p(Some(En), true), None);
+        // The previous word's language does not lower the garbage bar: after a manual switch
+        // or an undo the user wants the new layout.
+        assert_eq!(p(None), None);
+        assert_eq!(p(Some(En)), None);
         assert_eq!(
             D.decide_prefix(
                 "ghbd",

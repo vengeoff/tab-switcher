@@ -17,24 +17,25 @@ const SPACE: u16 = 49;
 const MANUAL_SWITCH: f64 = 0.7;
 /// Share of words (3+ letters) given one typo (`typo`).
 const TYPO_RATE: f64 = 0.03;
-/// Recall baseline (docs/eval.md, after Task 25): (scenario, slice, recall). Bar:
+/// Recall baseline (docs/eval.md, after the Task 25-26 review): (scenario, slice, recall). Bar:
 /// at most 0.005 below it. `start_right` has no wrong words; it is held by its broken counts.
 const BASELINE: [(&str, &str, f64); 11] = [
-    ("start_wrong", "ALL", 0.9292),
-    ("start_wrong", "len1-2", 0.9208),
-    ("start_wrong", "len>=3", 0.9722),
+    ("start_wrong", "ALL", 0.9339),
+    ("start_wrong", "len1-2", 0.9238),
+    ("start_wrong", "len>=3", 0.9786),
     ("start_wrong", "tokens", 0.5623),
-    ("mixed", "ALL", 0.8571),
+    ("mixed", "ALL", 0.8667),
     ("mixed", "len1-2", 0.5000),
-    ("mixed", "len>=3", 0.9577),
-    ("typo", "ALL", 0.9562),
-    ("typo", "len1-2", 0.9175),
-    ("typo", "len>=3", 0.9745),
+    ("mixed", "len>=3", 0.9714),
+    ("typo", "ALL", 0.9612),
+    ("typo", "len1-2", 0.9211),
+    ("typo", "len>=3", 0.9801),
     ("typo", "typo", 0.8095),
 ];
 /// Broken words allowed on any slice of `typo`: typos in the right layout that switch to junk
-/// (13 since Task 18). Every other scenario must break none.
-const TYPO_BROKEN: u32 = 13;
+/// (13 from Task 18; 12 since the Task 25-26 review, `I'v` now reads as `iv`). Every other
+/// scenario must break none.
+const TYPO_BROKEN: u32 = 12;
 /// Letter rows of the ISO keyboard as macOS key codes, for adjacent-key typos.
 const ROWS: [&[u16]; 3] = [
     &[12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30],
