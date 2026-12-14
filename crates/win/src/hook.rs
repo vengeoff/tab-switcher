@@ -5,24 +5,37 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
 };
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::{
+    GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
+    RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, MSG,
-    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER,
+    CallNextHookEx, CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
+    GetMessageW, HC_ACTION, HHOOK, HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_INPUT,
+    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER,
 };
 
 /// Windows silently removes a hook that overran `LowLevelHooksTimeout`; checked this often.
 const WATCHDOG_MS: u32 = 5000;
+/// `usButtonFlags`: left, right, middle, X1, X2 down.
+const BUTTONS_DOWN: u16 = 0x1 | 0x4 | 0x10 | 0x40 | 0x100;
 
 pub enum Input {
     /// A key event; true = down.
     Key(KBDLLHOOKSTRUCT, bool),
+    /// A mouse button went down (Raw Input).
+    Mouse,
+    /// A top-level window came to the foreground.
+    Foreground(HWND),
 }
 
 /// Runs on the hook thread for every input; returns true to swallow a key event. Must be quick:
@@ -105,6 +118,20 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
     };
     // SAFETY: a thread timer (no window, no callback): WM_TIMER arrives in this loop.
     unsafe { SetTimer(None, 0, WATCHDOG_MS, None) };
+    // Out of context: the callback runs in this loop, not inside the other process.
+    // SAFETY: `on_foreground` lives as long as the process.
+    let fg = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    let sink = mouse_sink();
     // SAFETY: plain getter.
     if ready.send(Ok(unsafe { GetCurrentThreadId() })).is_err() {
         // SAFETY: the hook installed above.
@@ -114,9 +141,15 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
     let mut seen = last_input();
     // SAFETY: standard message loop on this thread; 0 is WM_QUIT, -1 an error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-        if msg.message == WM_TIMER {
+        if msg.message == WM_INPUT {
+            CALLED.store(true, Relaxed);
+            if mouse_down(msg.lParam) {
+                dispatch(Input::Mouse);
+            }
+        } else if msg.message == WM_TIMER {
             let now = last_input();
-            if now != seen && !CALLED.swap(false, Relaxed) {
+            let called = CALLED.swap(false, Relaxed);
+            if now != seen && !called {
                 // Input happened but the hook never ran: Windows removed it.
                 // SAFETY: the current hook handle; a removed hook just fails to unhook.
                 let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -133,8 +166,14 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
         // SAFETY: a message from GetMessage.
         unsafe { DispatchMessageW(&msg) };
     }
-    // SAFETY: the hook installed above.
-    let _ = unsafe { UnhookWindowsHookEx(hook) };
+    // SAFETY: the hooks and the window created above.
+    unsafe {
+        let _ = UnhookWindowsHookEx(hook);
+        let _ = UnhookWinEvent(fg);
+        if let Some(w) = sink {
+            let _ = DestroyWindow(w);
+        }
+    }
     HANDLER.with(|h| h.borrow_mut().take());
 }
 
@@ -164,4 +203,74 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     // SAFETY: passing the event on unchanged.
     unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// A message-only window receiving every mouse event as WM_INPUT, even in the background.
+/// Cheaper than a low-level mouse hook, which would sit in the path of every mouse move.
+fn mouse_sink() -> Option<HWND> {
+    // SAFETY: a message-only STATIC window (its window procedure does the WM_INPUT cleanup)
+    // registered for the generic mouse usage.
+    unsafe {
+        let w = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::w!("STATIC"),
+            None,
+            WINDOW_STYLE::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )
+        .ok()?;
+        let dev = RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x02,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: w,
+        };
+        if RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32).is_err() {
+            let _ = DestroyWindow(w);
+            return None;
+        }
+        Some(w)
+    }
+}
+
+/// A WM_INPUT carrying a mouse button press.
+fn mouse_down(l: LPARAM) -> bool {
+    let mut ri = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    // SAFETY: the handle of this WM_INPUT; `ri` is a RAWINPUT of the size passed (a mouse
+    // packet fits; a larger one fails and reads as no press).
+    let n = unsafe {
+        GetRawInputData(
+            HRAWINPUT(l.0 as _),
+            RID_INPUT,
+            Some(&mut ri as *mut RAWINPUT as *mut _),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    // SAFETY: the mouse member is the one filled for RIM_TYPEMOUSE.
+    n != u32::MAX
+        && ri.header.dwType == RIM_TYPEMOUSE.0
+        && unsafe { ri.data.mouse.Anonymous.Anonymous.usButtonFlags } & BUTTONS_DOWN != 0
+}
+
+unsafe extern "system" fn on_foreground(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if !hwnd.is_invalid() {
+        dispatch(Input::Foreground(hwnd));
+    }
 }

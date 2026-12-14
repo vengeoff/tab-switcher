@@ -5,9 +5,13 @@ pub mod inject;
 pub mod keycodes;
 
 #[cfg(windows)]
+pub mod focus;
+#[cfg(windows)]
 pub mod hook;
 #[cfg(windows)]
 pub mod layouts;
+#[cfg(windows)]
+pub mod secure;
 #[cfg(windows)]
 mod service;
 

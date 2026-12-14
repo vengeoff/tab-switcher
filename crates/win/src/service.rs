@@ -1,12 +1,14 @@
 //! `Service`: loads the store, builds the engine, runs the keyboard hook and the injection
 //! worker, saves user data.
 
+use crate::focus;
 use crate::hook::{self, Input};
 use crate::inject::{self, REPLAY, Replay, Step, Stroke, TAG, Verdict};
 use crate::keycodes::{self, Mods, VK_LSHIFT, VK_RSHIFT};
 use crate::layouts::{self, Layouts};
+use crate::secure::{self, Uia};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
@@ -17,10 +19,11 @@ use tabswitcher_core::layout::Lang;
 use tabswitcher_core::session::{self, Session, lock};
 use tabswitcher_core::settings::Settings;
 use tabswitcher_core::store::Store;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+    GetForegroundWindow, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, PostMessageW,
+    WM_INPUTLANGCHANGEREQUEST,
 };
 
 const SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -43,6 +46,8 @@ pub enum Event {
     Paused(bool),
     /// The focused window ignored the layout switch; the text was replaced anyway.
     SwitchFailed,
+    /// The foreground window runs elevated: the engine is paused there (no `uiAccess`).
+    Elevated(bool),
 }
 
 #[derive(Debug)]
@@ -99,6 +104,8 @@ pub(crate) struct Inner {
     replay: Mutex<Replay>,
     jobs: mpsc::Sender<Job>,
     listener: RwLock<Option<Listener>>,
+    /// UI Automation: the focused element is a password field.
+    password: Arc<AtomicBool>,
     t0: Instant,
 }
 
@@ -256,6 +263,10 @@ struct Keys {
     pressed: [u64; 4],
     double: DoubleShift,
     app: String,
+    /// The foreground app runs elevated.
+    elevated: bool,
+    /// Last focused window and whether it is a classic password Edit.
+    focus: (isize, bool),
     /// Last layout seen, for `Event::Layout`.
     layout: Option<Lang>,
 }
@@ -264,6 +275,15 @@ impl Keys {
     fn handle(&mut self, input: Input) -> bool {
         match input {
             Input::Key(kb, down) => self.key(&kb, down),
+            Input::Mouse => {
+                // The caret may have moved.
+                self.reset();
+                false
+            }
+            Input::Foreground(hwnd) => {
+                self.foreground(hwnd);
+                false
+            }
         }
     }
 
@@ -424,9 +444,33 @@ impl Keys {
         l
     }
 
-    /// A password field has focus: only the Pause hotkey works.
-    fn secure(&self) -> bool {
-        false
+    /// A new app (or window of it) came to the front.
+    fn foreground(&mut self, hwnd: HWND) {
+        let app = focus::app(hwnd);
+        if app.name != self.app {
+            self.reset();
+            self.app = app.name;
+        }
+        if app.elevated != self.elevated {
+            self.elevated = app.elevated;
+            self.reset();
+            self.inner.emit(Event::Elevated(app.elevated));
+        }
+    }
+
+    /// A password field has focus, or an elevated window (our input cannot reach it): only the
+    /// Pause hotkey works.
+    fn secure(&mut self) -> bool {
+        if self.elevated || self.inner.password.load(Relaxed) {
+            return true;
+        }
+        let Some(hwnd) = layouts::focus_window() else {
+            return false;
+        };
+        if self.focus.0 != hwnd.0 as isize {
+            self.focus = (hwnd.0 as isize, secure::edit_password(hwnd));
+        }
+        self.focus.1
     }
 
     /// `m`: the modifiers held; a swallowed Alt or Win combination needs a mask key.
@@ -468,6 +512,7 @@ impl Keys {
 
 struct Threads {
     hook: hook::Thread,
+    uia: Option<Uia>,
     worker: JoinHandle<()>,
     stop_saver: mpsc::Sender<()>,
     saver: JoinHandle<()>,
@@ -515,6 +560,7 @@ impl Service {
             replay: Mutex::new(Replay::default()),
             jobs,
             listener: RwLock::new(None),
+            password: Arc::new(AtomicBool::new(false)),
             t0: Instant::now(),
         });
         let i = inner.clone();
@@ -532,8 +578,12 @@ impl Service {
             pressed: [0; 4],
             double: DoubleShift::default(),
             app: String::new(),
+            elevated: false,
+            focus: (0, false),
             layout: None,
         };
+        // SAFETY: plain getter.
+        keys.foreground(unsafe { GetForegroundWindow() });
         let hook = match hook::spawn(Box::new(move |input| keys.handle(input))) {
             Ok(h) => h,
             Err(e) => {
@@ -544,6 +594,8 @@ impl Service {
         };
         let (stop_saver, rx) = mpsc::channel::<()>();
         let i = inner.clone();
+        // TODO(T43): behind the setting "detect password fields in browsers" (default on).
+        let uia = Uia::start(inner.password.clone());
         let saver = thread::spawn(move || {
             while rx.recv_timeout(SAVE_EVERY) == Err(RecvTimeoutError::Timeout) {
                 // A failed write is retried next time (save_failed).
@@ -554,6 +606,7 @@ impl Service {
             inner,
             threads: Mutex::new(Some(Threads {
                 hook,
+                uia,
                 worker,
                 stop_saver,
                 saver,
@@ -576,12 +629,16 @@ impl Service {
     pub fn stop(&self) -> std::io::Result<()> {
         if let Some(Threads {
             hook,
+            uia,
             worker,
             stop_saver,
             saver,
         }) = lock(&self.threads).take()
         {
             hook.stop();
+            if let Some(u) = uia {
+                u.stop();
+            }
             self.inner.send(Job::Stop);
             let _ = worker.join();
             drop(stop_saver);

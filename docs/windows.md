@@ -35,8 +35,16 @@ Why these: Pause and Scroll Lock are Punto Switcher's keys, so users moving from
 
 Convert selection, transliterate and toggle case need a clipboard path on Windows. Tasks 40–42 do not include it, so these hotkeys are swallowed and do nothing for now.
 
+## Password fields, elevated windows, apps (Task 42)
+
+- App: `EVENT_SYSTEM_FOREGROUND` (out of context, on the hook thread) gives the lowercase exe name; for `applicationframehost.exe` the AUMID of the process owning the `Windows.UI.Core.CoreWindow` child. A change resets the engine.
+- Password fields: a classic Edit (or RichEdit, WinForms TextBox) with `ES_PASSWORD` is checked in the hook, once per focused window. UI Automation focus events on an MTA thread cache `IsPassword` in an `AtomicBool`; the hook only reads it. UIA always runs for now: the setting "detect password fields in browsers" (default on) needs a core settings field and the UI (Task 43).
+- Elevated foreground app: `TokenElevation` of its process; a token we may not open counts as elevated. The engine pauses there and `Event::Elevated` drives the tray icon. Only the Pause hotkey works, as in a password field.
+- Mouse buttons arrive as Raw Input on a message-only window and reset the engine. `VK_PROCESSKEY` (IME) resets it too.
+
 ## Not covered without hardware
 
 - Pause reaches the hook as scancode 0x45 without the extended flag, Num Lock with it. This is from documentation and not checked.
 - The `REPLAY` ordering under real load, the watchdog under a real `LowLevelHooksTimeout`, and `WM_INPUTLANGCHANGEREQUEST` per app (questions 2 and 3).
+- Whether `OpenProcessToken` really fails for an elevated app of the same user (then "elevated" is right for the wrong reason), and UIA `IsPassword` in Chrome, Edge and Firefox.
 - AltGr characters: the key map has two levels (none, Shift). A third level waits for Task 36.
