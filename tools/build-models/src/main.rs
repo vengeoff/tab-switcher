@@ -1,5 +1,5 @@
 use fst::MapBuilder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::{env, fs, io::BufWriter, path::Path};
 use tabswitcher_core::detect::{
     KEY_FLOOR, KEY_TOP_PREFIX, KEY_TOP_RETRO, KEY_TOP_SHORT, KEY_TOP_TINY, TOP_PREFIX, TOP_RETRO,
@@ -9,18 +9,95 @@ use tabswitcher_core::layout::Lang;
 
 mod gen_eval;
 
-const TOP_WORDS: usize = 200_000;
 const K: f64 = 0.1;
-const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_LANG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
+/// Normalized counts are per this many corpus tokens, so corpora of different size compare.
+const PER: f64 = 1e9;
 
-/// Shipped languages and their alphabet size plus one for the `$` end marker.
-const LANGS: [(Lang, f64); 2] = [(Lang::En, 28.0), (Lang::Ru, 34.0)];
-
-/// Chars allowed in a dictionary word: the alphabet, plus the apostrophe for English.
-fn allowed(lang: Lang, c: char) -> bool {
-    lang.is_letter(c) || (lang == Lang::En && c == '\'')
+/// A model to build. `lang` is set for the shipped en/ru pair (alphabet from the core);
+/// the rest carry their own alphabet. `norm` rescales counts to per-10^9 tokens (en/ru stay raw
+/// so their models stay byte-identical until phase B). `v` is the alphabet size plus one for `$`.
+struct Spec {
+    code: &'static str,
+    lang: Option<Lang>,
+    alpha: &'static str,
+    v: f64,
+    norm: bool,
+    top: usize,
 }
 
+// ponytail: phase B replaces this table with `Lang::ALL` and `Lang::is_letter`, drops `alpha`.
+const SPECS: [Spec; 7] = [
+    spec("en", Some(Lang::En), "", 28.0, false, 200_000),
+    spec("ru", Some(Lang::Ru), "", 34.0, false, 200_000),
+    spec(
+        "uk",
+        None,
+        "абвгдежзийклмнопрстуфхцчшщьюяєіїґ'",
+        35.0,
+        true,
+        200_000,
+    ),
+    spec(
+        "be",
+        None,
+        "абвгдеёжзійклмнопрстуўфхцчшыьэюя'",
+        34.0,
+        true,
+        200_000,
+    ),
+    spec(
+        "kk",
+        None,
+        "абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі",
+        43.0,
+        true,
+        150_000,
+    ),
+    spec(
+        "de",
+        None,
+        "abcdefghijklmnopqrstuvwxyzäöüß",
+        31.0,
+        true,
+        200_000,
+    ),
+    spec(
+        "pl",
+        None,
+        "abcdefghijklmnopqrstuvwxyząćęłńóśźż",
+        36.0,
+        true,
+        200_000,
+    ),
+];
+
+const fn spec(
+    code: &'static str,
+    lang: Option<Lang>,
+    alpha: &'static str,
+    v: f64,
+    norm: bool,
+    top: usize,
+) -> Spec {
+    Spec {
+        code,
+        lang,
+        alpha,
+        v,
+        norm,
+        top,
+    }
+}
+
+/// Chars allowed in a dictionary word: the alphabet, plus the apostrophe for English.
+fn allowed(s: &Spec, c: char) -> bool {
+    match s.lang {
+        Some(l) => l.is_letter(c) || (l == Lang::En && c == '\''),
+        None => s.alpha.contains(c),
+    }
+}
 /// Character trigrams of `^^word$`.
 fn trigrams(word: &str) -> Vec<String> {
     let cs: Vec<char> = "^^".chars().chain(word.chars()).chain(['$']).collect();
@@ -33,7 +110,7 @@ fn cost(tri_weight: f64, ctx_weight: f64, v: f64) -> u64 {
 }
 
 /// All words filtered to the language alphabet, by count descending (ties: word bytes ascending).
-fn ranked(text: &str, lang: Lang) -> Vec<(String, u64)> {
+fn ranked(text: &str, s: &Spec) -> Vec<(String, u64)> {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for line in text.lines() {
         let Some((w, n)) = line.split_once(' ') else {
@@ -43,8 +120,17 @@ fn ranked(text: &str, lang: Lang) -> Vec<(String, u64)> {
         let (len, Ok(n)) = (w.chars().count(), n.trim().parse::<u64>()) else {
             continue;
         };
-        if (1..=24).contains(&len) && w.chars().all(|c| allowed(lang, c)) {
+        if (1..=24).contains(&len) && w.chars().all(|c| allowed(s, c)) {
             *counts.entry(w).or_default() += n;
+        }
+    }
+    if s.norm {
+        let total: u64 = text
+            .lines()
+            .filter_map(|l| l.rsplit_once(' ')?.1.trim().parse::<u64>().ok())
+            .sum();
+        for n in counts.values_mut() {
+            *n = ((*n as f64 * PER / total as f64).round() as u64).max(1);
         }
     }
     let mut v: Vec<_> = counts.into_iter().collect();
@@ -53,9 +139,9 @@ fn ranked(text: &str, lang: Lang) -> Vec<(String, u64)> {
 }
 
 /// Top words by count, sorted by word for the fst builder.
-fn parse(text: &str, lang: Lang) -> Vec<(String, u64)> {
-    let mut v = ranked(text, lang);
-    v.truncate(TOP_WORDS);
+fn parse(text: &str, s: &Spec) -> Vec<(String, u64)> {
+    let mut v = ranked(text, s);
+    v.truncate(s.top);
     v.sort();
     v
 }
@@ -90,11 +176,13 @@ fn trigram_model(words: &[(String, u64)], v: f64) -> BTreeMap<String, u64> {
 fn thresholds(words: &[(String, u64)]) -> [(String, u64); 4] {
     let mut c: Vec<u64> = words.iter().map(|w| w.1).collect();
     c.sort_unstable_by(|a, b| b.cmp(a));
+    // A list shorter than the rank: every word is inside that top, so the bar is the lowest count.
+    let at = |rank: usize| c.get(rank - 1).or(c.last()).copied().unwrap_or(0);
     [
-        (KEY_TOP_TINY.into(), c[TOP_TINY - 1]),
-        (KEY_TOP_SHORT.into(), c[TOP_SHORT - 1]),
-        (KEY_TOP_PREFIX.into(), c[TOP_PREFIX - 1]),
-        (KEY_TOP_RETRO.into(), c[TOP_RETRO - 1]),
+        (KEY_TOP_TINY.into(), at(TOP_TINY)),
+        (KEY_TOP_SHORT.into(), at(TOP_SHORT)),
+        (KEY_TOP_PREFIX.into(), at(TOP_PREFIX)),
+        (KEY_TOP_RETRO.into(), at(TOP_RETRO)),
     ]
 }
 
@@ -105,6 +193,94 @@ fn write_fst<V: Copy + Into<u64>>(path: &Path, map: impl Iterator<Item = (String
     }
     b.finish().unwrap();
     fs::metadata(path).unwrap().len()
+}
+
+/// Text of a wiki page line with markup dropped: `{{templates}}` (depth carried across lines),
+/// `<tags>`, `[[File:..]]`-style links, and `[[a|b]]` reduced to `b`.
+/// ponytail: no real wikitext parser; unbalanced markup leaks a few junk tokens, which the
+/// alphabet filter and the top-N cut absorb.
+fn strip_markup(line: &str, depth: &mut u32) -> String {
+    let cs: Vec<char> = line.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    while i < cs.len() {
+        let at = |s: &str| cs[i..].iter().take(2).collect::<String>() == s;
+        if at("{{") {
+            *depth += 1;
+            i += 2;
+        } else if at("}}") {
+            *depth = depth.saturating_sub(1);
+            i += 2;
+        } else if *depth > 0 {
+            i += 1;
+        } else if at("[[") {
+            let end = (i..cs.len()).find(|&j| cs[j..].iter().take(2).collect::<String>() == "]]");
+            let inner: String = cs[i + 2..end.unwrap_or(cs.len())].iter().collect();
+            if !inner.contains(':') {
+                out.push_str(inner.rsplit('|').next().unwrap_or(""));
+            }
+            i = end.map_or(cs.len(), |e| e + 2);
+        } else if cs[i] == '<' {
+            while i < cs.len() && cs[i] != '>' {
+                i += 1;
+            }
+            i += 1;
+            out.push(' ');
+        } else {
+            out.push(cs[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Streams a `*-pages-articles.xml.bz2` dump, counts in-alphabet tokens, writes `word count`
+/// lines (count >= 2, descending) in the FrequencyWords format.
+fn count_wiki(code: &str, dump: &str, out: &str) {
+    use std::io::{BufRead, BufReader, Write};
+    let s = SPECS.iter().find(|s| s.code == code).expect("unknown code");
+    let rd = BufReader::new(bzip2::read::MultiBzDecoder::new(
+        fs::File::open(dump).unwrap(),
+    ));
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    let (mut in_text, mut depth) = (false, 0);
+    for line in rd.lines() {
+        // A truncated dump (partial download) ends the count early: a prefix of pages is enough.
+        let Ok(line) = line else { break };
+        let mut body = line.as_str();
+        if let Some(p) = body.find("<text") {
+            in_text = true;
+            depth = 0;
+            body = &body[p..];
+            body = body.split_once('>').map_or("", |x| x.1);
+        }
+        if !in_text {
+            continue;
+        }
+        let end = body.find("</text>");
+        let body = &body[..end.unwrap_or(body.len())];
+        in_text = end.is_none();
+        // Table rows and headers carry markup, not prose.
+        if body.starts_with(['|', '!', '{']) && depth == 0 && !body.starts_with("{{") {
+            continue;
+        }
+        let text = strip_markup(body, &mut depth)
+            .to_lowercase()
+            .replace('’', "'");
+        for w in text.split(|c: char| !(c.is_alphabetic() || c == '\'')) {
+            let w = w.trim_matches('\'');
+            if !w.is_empty() && w.chars().all(|c| allowed(s, c)) {
+                *counts.entry(w.to_string()).or_default() += 1;
+            }
+        }
+    }
+    let mut v: Vec<_> = counts.into_iter().filter(|(_, n)| *n >= 2).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut f = BufWriter::new(fs::File::create(out).unwrap());
+    for (w, n) in &v {
+        writeln!(f, "{w} {n}").unwrap();
+    }
+    f.flush().unwrap();
+    println!("{code}: {} distinct words", v.len());
 }
 
 fn main() {
@@ -119,19 +295,36 @@ fn main() {
     {
         return gen_eval::sentences(tatoeba, out);
     }
-    let [_, corpus, out] = &args[..] else {
-        eprintln!("usage: build-models <corpus> <out-dir>");
+    if let [_, cmd, code, dump, out] = &args[..]
+        && cmd == "count-wiki"
+    {
+        return count_wiki(code, dump, out);
+    }
+    let [_, corpus, out, codes @ ..] = &args[..] else {
+        eprintln!("usage: build-models <corpus> <out-dir> [codes...]  (default: en ru)");
         eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv>");
         eprintln!("       build-models gen-sentences <tatoeba-dir> <out-dir>");
+        eprintln!("       build-models count-wiki <code> <dump.xml.bz2> <out.txt>");
         std::process::exit(2);
     };
     fs::create_dir_all(out).unwrap();
     let mut total = 0;
-    for (lang, v) in LANGS {
-        let code = lang.code();
-        let text = fs::read_to_string(Path::new(corpus).join(format!("{code}_full.txt")))
-            .unwrap_or_else(|e| panic!("{code}: {e}"));
-        let words = parse(&text, lang);
+    for s in SPECS
+        .iter()
+        .filter(|s| codes.iter().any(|c| c == s.code) || (codes.is_empty() && s.lang.is_some()))
+    {
+        let code = s.code;
+        // FrequencyWords list and/or Wikipedia counts: both are `word count` lines, so
+        // concatenation sums them.
+        let read =
+            |kind: &str| fs::read_to_string(Path::new(corpus).join(format!("{code}_{kind}.txt")));
+        let (full, wiki) = (read("full"), read("wiki"));
+        assert!(
+            full.is_ok() || wiki.is_ok(),
+            "{code}: no corpus in {corpus}"
+        );
+        let text = full.unwrap_or_default() + &wiki.unwrap_or_default();
+        let words = parse(&text, s);
         let dict = Path::new(out).join(format!("{code}.dict.fst"));
         let tri = Path::new(out).join(format!("{code}.tri.fst"));
         let (a, b) = (
@@ -139,18 +332,23 @@ fn main() {
                 &dict,
                 thresholds(&words).into_iter().chain(words.iter().cloned()),
             ),
-            write_fst(&tri, trigram_model(&words, v).into_iter()),
+            write_fst(&tri, trigram_model(&words, s.v).into_iter()),
         );
         println!("{code}: {} words, dict {a} B, tri {b} B", words.len());
+        assert!(a + b <= MAX_LANG_BYTES, "{code} exceeds 2 MB, lower top");
         total += a + b;
     }
     println!("total {total} B");
-    assert!(total <= MAX_TOTAL_BYTES, "models exceed 8 MB");
+    assert!(total <= MAX_TOTAL_BYTES, "models exceed 20 MB");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn en() -> &'static Spec {
+        &SPECS[0]
+    }
 
     #[test]
     fn trigrams_of_kot() {
@@ -167,7 +365,7 @@ mod tests {
 
     #[test]
     fn parse_filters_and_orders() {
-        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", Lang::En);
+        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", en());
         assert_eq!(
             w,
             [("b".into(), 5), ("hello".into(), 10), ("the".into(), 8)]
@@ -179,5 +377,43 @@ mod tests {
         let m = trigram_model(&[("кот".into(), 10)], 34.0);
         assert!(m.contains_key(KEY_FLOOR) && m.contains_key("^^к"));
         assert_eq!(m.keys().next().unwrap(), KEY_FLOOR);
+    }
+
+    #[test]
+    fn thresholds_survive_short_lists() {
+        let t = thresholds(&[("a".into(), 7), ("b".into(), 3)]);
+        assert!(t.iter().all(|(_, n)| *n == 3));
+        assert!(thresholds(&[]).iter().all(|(_, n)| *n == 0));
+    }
+
+    #[test]
+    fn alphabet_sizes_match_v() {
+        for s in SPECS.iter().filter(|s| s.lang.is_none()) {
+            assert_eq!(s.alpha.chars().count() as f64 + 1.0, s.v, "{}", s.code);
+        }
+    }
+
+    #[test]
+    fn normalizes_to_per_billion() {
+        let uk = SPECS.iter().find(|s| s.code == "uk").unwrap();
+        // total 4 tokens: "а" is 1/4 of the corpus.
+        assert_eq!(
+            parse("а 1\nб 3\n", uk),
+            [("а".into(), 250_000_000), ("б".into(), 750_000_000)]
+        );
+    }
+
+    #[test]
+    fn strips_wiki_markup() {
+        let mut d = 0;
+        assert_eq!(
+            strip_markup(
+                "{{Infobox|x}}[[a|слова]] [[Файл:x.jpg|y]]<ref>тэкст</ref>",
+                &mut d
+            )
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+            ["слова", "тэкст"]
+        );
     }
 }

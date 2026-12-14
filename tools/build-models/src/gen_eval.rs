@@ -15,7 +15,7 @@
 //!   not measured (the detector adds a lower ratio against the top 100 words, see detect.rs).
 //! - `default`: every word of `assets/defaults/exceptions-{en,ru}.txt` in its own layout, `keep`.
 //! - `hand`: the `HAND` rows below, labelled by intent; `switch` rows must obey the label rule above.
-use crate::{LANGS, ranked};
+use crate::{SPECS, ranked};
 use std::{fmt::Write, fs, path::Path};
 use tabswitcher_core::detect::FREQ_RATIO;
 use tabswitcher_core::layout::{KeyMap, Lang};
@@ -230,10 +230,10 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
         writeln!(tsv, "{}\t{typed}\t{label}\t{src}", l.code()).unwrap();
     };
     let mut state = SEED;
-    for (l, _) in LANGS {
+    for (l, s) in SPECS.iter().filter_map(|s| Some((s.lang?, s))) {
         let text = fs::read_to_string(Path::new(corpus).join(format!("{}_full.txt", l.code())))
             .unwrap_or_else(|e| panic!("{}: {e}", l.code()));
-        let words = ranked(&text, l);
+        let words = ranked(&text, s);
         for (src, ranks, n) in [("dict", DICT_RANKS, DICT_N), ("held", HELD_RANKS, HELD_N)] {
             let picked = shuffled(ranks, &mut state)
                 .into_iter()
