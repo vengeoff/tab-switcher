@@ -1,0 +1,6 @@
+# Fixtures are compared byte-for-byte; keep LF on Windows checkouts.
+*.tsv text eol=lf
+*.txt text eol=lf
+*.csv text eol=lf
+*.toml text eol=lf
+*.fst binary

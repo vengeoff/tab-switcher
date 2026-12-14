@@ -23,6 +23,8 @@ cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 [dependencies]
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 tabswitcher-core = { path = "../core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-graphics = "0.25"
 objc2 = "0.6"

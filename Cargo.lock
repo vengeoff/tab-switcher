@@ -702,6 +702,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabswitcher-win"
+version = "0.1.0"
+
+[[package]]
 name = "target-lexicon"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

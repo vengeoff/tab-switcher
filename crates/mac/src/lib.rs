@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! macOS integration: event tap, input sources, synthetic input, selection, permissions.
 
 uniffi::setup_scaffolding!();
