@@ -152,24 +152,23 @@ impl From<Settings> for FfiSettings {
     }
 }
 
-impl From<FfiSettings> for Settings {
-    fn from(s: FfiSettings) -> Settings {
-        Settings {
-            version: s.version,
-            enabled: s.enabled,
-            auto_switch: s.auto_switch,
-            early_switch: s.early_switch,
-            fix_two_capitals: s.fix_two_capitals,
-            learning: s.learning,
-            sound: s.sound,
-            excluded_apps: s.excluded_apps,
-            hotkey_convert_last: s.hotkey_convert_last,
-            hotkey_convert_selection: s.hotkey_convert_selection,
-            hotkey_transliterate: s.hotkey_transliterate,
-            hotkey_toggle_case: s.hotkey_toggle_case,
-            hotkey_pause: s.hotkey_pause,
-            key_delay_us: s.key_delay_us,
-        }
+impl FfiSettings {
+    /// Copies the fields the UI edits onto `s`. `version` and the v2 fields the UI does not
+    /// carry yet (languages, layouts, apps, hint) are kept.
+    fn apply(self, s: &mut Settings) {
+        s.enabled = self.enabled;
+        s.auto_switch = self.auto_switch;
+        s.early_switch = self.early_switch;
+        s.fix_two_capitals = self.fix_two_capitals;
+        s.learning = self.learning;
+        s.sound = self.sound;
+        s.excluded_apps = self.excluded_apps;
+        s.hotkey_convert_last = self.hotkey_convert_last;
+        s.hotkey_convert_selection = self.hotkey_convert_selection;
+        s.hotkey_transliterate = self.hotkey_transliterate;
+        s.hotkey_toggle_case = self.hotkey_toggle_case;
+        s.hotkey_pause = self.hotkey_pause;
+        s.key_delay_us = self.key_delay_us;
     }
 }
 
@@ -364,11 +363,11 @@ impl Core {
         let g = lock(&self.service);
         if let Some(s) = g.clone() {
             drop(g);
-            return Ok(s.set_settings(settings.into())?);
+            return Ok(s.update(|cur| settings.apply(cur))?);
         }
         let store = Store::new(self.dir.clone());
         let mut d = store.load()?;
-        d.settings = settings.into();
+        settings.apply(&mut d.settings);
         Ok(store.save(&d)?)
     }
 
@@ -478,6 +477,28 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_settings_keeps_fields_the_ui_does_not_carry() {
+        let dir = std::env::temp_dir().join(format!("tabswitcher-ffi-v2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v2 = "version = 2\nlanguages = [\"ru\", \"en\"]\nhint = true\n";
+        std::fs::write(dir.join("settings.toml"), v2).unwrap();
+        let c = Core {
+            dir: dir.clone(),
+            service: Mutex::new(None),
+            listener: Mutex::new(None),
+            warnings: Mutex::new(Vec::new()),
+        };
+        let mut s = c.settings();
+        s.sound = true;
+        s.version = 7;
+        c.set_settings(s).unwrap();
+        let d = Store::new(dir.clone()).load().unwrap().settings;
+        assert!(d.sound && d.hint && d.version == 2, "{d:?}");
+        assert_eq!(d.languages, [Lang::Ru, Lang::En]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn quarantine_warning_survives_later_loads() {

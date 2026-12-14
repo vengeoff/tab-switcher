@@ -2,7 +2,7 @@
 
 use crate::io;
 use crate::layout::Lang;
-use crate::settings::Settings;
+use crate::settings::{MAX_LANGUAGES, Settings};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ pub struct Data {
     pub exceptions: Vec<String>,
     pub autoreplace: Vec<(String, String)>,
     pub learned: Vec<(String, Lang, u32)>,
-    /// (app bundle id, en count, ru count)
-    pub app_prior: Vec<(String, u32, u32)>,
+    /// (app bundle id, language, accepted words)
+    pub app_prior: Vec<(String, Lang, u32)>,
     /// Human-readable notes about skipped rows or failed first-run writes, for the UI.
     pub warnings: Vec<String>,
 }
@@ -48,13 +48,21 @@ impl Store {
     /// `<name>.corrupt-<unix ts>` and defaults are used. Bad CSV/TXT rows are skipped.
     pub fn load(&self) -> std::io::Result<Data> {
         let mut warnings = Vec::new();
-        let settings = match self.read("settings.toml", &mut warnings)? {
+        let mut settings = match self.read("settings.toml", &mut warnings)? {
             Some(t) => toml::from_str(&t).unwrap_or_else(|_| {
                 self.quarantine("settings.toml", &mut warnings);
                 Settings::default()
             }),
             None => Settings::default(),
         };
+        // v1 files say `version = 1`; the next save writes them as the current version.
+        settings.version = settings.version.max(Settings::VERSION);
+        if settings.languages.len() > MAX_LANGUAGES {
+            settings.languages.truncate(MAX_LANGUAGES);
+            warnings.push(format!(
+                "settings.toml: more than {MAX_LANGUAGES} languages, the first {MAX_LANGUAGES} kept"
+            ));
+        }
         let exceptions = match self.read("exceptions.txt", &mut warnings)? {
             Some(t) => self.checked("exceptions.txt", &t, io::read_words, &mut warnings),
             None => {
@@ -245,7 +253,7 @@ mod tests {
             exceptions: vec![],
             autoreplace: vec![(s("a"), s("b"))],
             learned: vec![(s("hello"), Lang::En, 2)],
-            app_prior: vec![(s("com.x"), 1, 2)],
+            app_prior: vec![(s("com.x"), Lang::En, 1), (s("com.x"), Lang::Ru, 2)],
             warnings: vec![],
         };
         st.save(&d).unwrap();
@@ -391,6 +399,127 @@ bad,yy,1
                 .file_name()
                 .to_string_lossy()
                 .contains("corrupt"))
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Wave-1 `settings.toml`, written by the v1 `Settings` struct.
+    const SETTINGS_V1: &str = include_str!("../tests/data/settings-v1.toml");
+
+    #[test]
+    fn v1_store_migrates_to_v2_without_losing_values() {
+        let dir = tmp();
+        fs::create_dir_all(&dir).unwrap();
+        let learned = "word,lang,count\nghbdtn,en,4\nпривет,ru,2\n";
+        fs::write(dir.join("settings.toml"), SETTINGS_V1).unwrap();
+        fs::write(dir.join("learned.csv"), learned).unwrap();
+        fs::write(
+            dir.join("app_prior.csv"),
+            "app,en,ru\ncom.a,3,0\ncom.b,1,2\n",
+        )
+        .unwrap();
+        let st = Store::new(dir.clone());
+        let d = st.load().unwrap();
+        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+        let want = Settings {
+            early_switch: false,
+            sound: true,
+            excluded_apps: vec![s("com.apple.Terminal"), s("com.googlecode.iterm2")],
+            hotkey_pause: s("ctrl+opt+shift+35"),
+            key_delay_us: 300,
+            ..Settings::default()
+        };
+        assert_eq!(d.settings, want);
+        assert_eq!(d.settings.version, 2);
+        st.save(&d).unwrap();
+        let toml = fs::read_to_string(dir.join("settings.toml")).unwrap();
+        assert!(toml.starts_with("version = 2\n"), "{toml}");
+        assert_eq!(
+            fs::read_to_string(dir.join("learned.csv")).unwrap(),
+            learned
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("app_prior.csv")).unwrap(),
+            "app,lang,count\ncom.a,en,3\ncom.a,ru,0\ncom.b,en,1\ncom.b,ru,2\n"
+        );
+        assert_eq!(st.load().unwrap(), d);
+
+        // Downgrade: the v1 struct (a copy) reads the v2 file and keeps its own fields.
+        #[derive(serde::Deserialize, Default, Debug, PartialEq)]
+        #[serde(default)]
+        struct SettingsV1 {
+            version: u32,
+            enabled: bool,
+            auto_switch: bool,
+            early_switch: bool,
+            fix_two_capitals: bool,
+            learning: bool,
+            sound: bool,
+            excluded_apps: Vec<String>,
+            hotkey_convert_last: String,
+            hotkey_convert_selection: String,
+            hotkey_transliterate: String,
+            hotkey_toggle_case: String,
+            hotkey_pause: String,
+            key_delay_us: u32,
+        }
+        let v1: SettingsV1 = toml::from_str(SETTINGS_V1).unwrap();
+        let mut v2 = d.settings.clone();
+        v2.languages = vec![Lang::Ru, Lang::En];
+        v2.layouts
+            .insert(Lang::Ru, s("com.apple.keylayout.Russian"));
+        v2.apps.insert(
+            s("com.apple.Terminal"),
+            crate::settings::AppProfile {
+                manual_only: true,
+                key_delay_us: Some(500),
+                ..Default::default()
+            },
+        );
+        v2.hint = true;
+        st.save(&Data {
+            settings: v2.clone(),
+            ..d.clone()
+        })
+        .unwrap();
+        let text = fs::read_to_string(dir.join("settings.toml")).unwrap();
+        let old: SettingsV1 = toml::from_str(&text).unwrap();
+        assert_eq!(old, SettingsV1 { version: 2, ..v1 });
+        assert_eq!(st.load().unwrap().settings, v2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_from_a_newer_build_load_without_quarantine() {
+        let dir = tmp();
+        fs::create_dir_all(&dir).unwrap();
+        let text = "version = 3\nsound = true\nfuture_key = 1\nlanguages = [\"en\", \"zz\", \"ru\"]\n\
+                    [layouts]\nzz = \"x\"\nru = \"com.apple.keylayout.Russian\"\n\
+                    [apps.\"com.x\"]\nstrict = true\nfuture = \"y\"\n[future_table]\na = 1\n";
+        fs::write(dir.join("settings.toml"), text).unwrap();
+        let d = Store::new(dir.clone()).load().unwrap();
+        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+        let st = &d.settings;
+        assert!(st.sound && st.version == 3);
+        assert_eq!(st.languages, [Lang::En, Lang::Ru]);
+        assert_eq!(st.layouts.len(), 1);
+        assert!(st.apps["com.x"].strict);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn more_than_four_languages_are_cut_with_a_warning() {
+        let dir = tmp();
+        fs::create_dir_all(&dir).unwrap();
+        let five = "languages = [\"en\", \"ru\", \"en\", \"ru\", \"en\"]\n";
+        fs::write(dir.join("settings.toml"), five).unwrap();
+        let d = Store::new(dir.clone()).load().unwrap();
+        assert_eq!(d.settings.languages.len(), 4);
+        assert!(d.settings.validate().is_ok());
+        assert!(
+            d.warnings[0].starts_with("settings.toml: more than 4"),
+            "{:?}",
+            d.warnings
         );
         fs::remove_dir_all(dir).unwrap();
     }

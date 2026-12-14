@@ -126,12 +126,15 @@ fn app_prior_formula() {
 fn counts_saturate() {
     let mut d = empty();
     d.learned = vec![("ghbdtn".into(), En, u32::MAX - 1)];
-    d.app_prior = vec![("a".into(), u32::MAX, u32::MAX)];
+    d.app_prior = vec![("a".into(), En, u32::MAX), ("a".into(), Ru, u32::MAX)];
     let mut u = UserData::from_data(&d);
     u.undo("ghbdtn", En);
     assert_eq!(u.learned("ghbdtn", En), u32::MAX);
     u.accepted("hello", En, "a");
-    assert_eq!(out(&u).app_prior, [("a".into(), u32::MAX, u32::MAX)]);
+    assert_eq!(
+        out(&u).app_prior,
+        [("a".into(), En, u32::MAX), ("a".into(), Ru, u32::MAX)]
+    );
     assert!((u.app_prior("a", En) - 0.5).abs() < 1e-6);
 }
 
@@ -250,7 +253,7 @@ fn from_data_write_into_round_trip() {
     d.exceptions = vec!["ssh".into(), "kubectl".into()];
     d.autoreplace = vec![("btw".into(), "By The Way".into())];
     d.learned = vec![("ghbdtn".into(), En, 4), ("привет".into(), Ru, 2)];
-    d.app_prior = vec![("com.a".into(), 3, 7)];
+    d.app_prior = vec![("com.a".into(), En, 3), ("com.a".into(), Ru, 7)];
     d.warnings = vec!["keep me".into()];
     d.settings.sound = true;
     let u = UserData::from_data(&d);

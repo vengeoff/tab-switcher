@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tabswitcher_core::layout::Lang;
-use tabswitcher_core::session::Session;
 pub(crate) use tabswitcher_core::session::lock;
+use tabswitcher_core::session::{self, Session};
 use tabswitcher_core::settings::Settings;
 
 const SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -165,10 +165,10 @@ impl Inner {
         }
     }
 
-    fn update(&self, f: impl FnOnce(&mut Settings)) {
+    fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<(), session::Error> {
         // Held across the update so concurrent updates leave the hotkeys of the last one.
         let mut hk = lock(&self.hotkeys);
-        let changed = self.session.update(f);
+        let changed = self.session.update(f)?;
         let s = self.session.settings();
         *hk = Hotkeys::from_settings(&s);
         self.delay_us.store(s.key_delay_us, Relaxed);
@@ -176,13 +176,15 @@ impl Inner {
         if changed {
             self.emit(Event::Paused(!s.enabled));
         }
+        Ok(())
     }
 
     /// Pause hotkey: flips `enabled` and persists it off the tap thread.
     pub fn toggle_pause(self: &Arc<Self>) {
-        self.update(|s| s.enabled = !s.enabled);
-        let inner = self.clone();
-        thread::spawn(move || inner.session.save(true));
+        if self.update(|s| s.enabled = !s.enabled).is_ok() {
+            let inner = self.clone();
+            thread::spawn(move || inner.session.save(true));
+        }
     }
 }
 
@@ -294,10 +296,11 @@ impl Service {
         self.inner.session.settings()
     }
 
-    /// Applies `s` to the engine and hotkeys and writes it to disk.
-    pub fn set_settings(&self, s: Settings) -> std::io::Result<()> {
-        self.inner.update(|cur| *cur = s);
-        self.inner.session.save(true)
+    /// Applies `f` to the settings, the engine and the hotkeys and writes them to disk.
+    /// Settings that fail `Settings::validate` are refused and nothing changes.
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<(), session::Error> {
+        self.inner.update(f)?;
+        Ok(self.inner.session.save(true)?)
     }
 
     /// Settings, engine, user lists, import and export.

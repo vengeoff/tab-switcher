@@ -145,14 +145,17 @@ impl Session {
     }
 
     /// Applies `f` to the settings and hands them to the engine and the user data. Does not
-    /// save. Returns true when `enabled` changed.
-    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> bool {
+    /// save. Returns true when `enabled` changed; settings that fail `Settings::validate` are
+    /// refused (`Invalid`) and nothing changes.
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<bool, Error> {
         let mut s = lock(&self.settings);
-        let was = s.enabled;
-        f(&mut s);
+        let mut new = s.clone();
+        f(&mut new);
+        new.validate().map_err(Error::Invalid)?;
+        let was = std::mem::replace(&mut *s, new).enabled;
         lock(&self.engine).set_settings(s.clone());
         lock(&self.user).set_learning(s.learning);
-        was != s.enabled
+        Ok(was != s.enabled)
     }
 
     /// Writes everything if `force` or the user data changed (or the last write failed).
@@ -362,8 +365,12 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         s.set_autoreplace("btw", "by the way").unwrap();
-        assert!(s.update(|x| x.enabled = false));
-        assert!(!s.update(|x| x.sound = true));
+        assert_eq!(s.update(|x| x.enabled = false), Ok(true));
+        assert_eq!(s.update(|x| x.sound = true), Ok(false));
+        let five = vec![Lang::En, Lang::Ru, Lang::En, Lang::Ru, Lang::En];
+        let e = s.update(|x| (x.languages, x.sound) = (five, false));
+        assert!(matches!(e, Err(Error::Invalid(_))), "{e:?}");
+        assert!(s.settings().sound && s.settings().languages.is_empty());
         let (t, _) = Session::load(dir.clone(), KeyMap::us_russian()).unwrap();
         assert_eq!(t.exceptions(), vec!["git".to_string()]);
         assert_eq!(t.autoreplace(), vec![("btw".into(), "by the way".into())]);

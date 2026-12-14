@@ -101,19 +101,16 @@ impl UserData {
             autoreplace: d.autoreplace.iter().cloned().collect(),
             learned: per_lang(),
             pending: per_lang(),
-            app_prior: d
-                .app_prior
-                .iter()
-                .map(|(a, e, r)| {
-                    let mut v = vec![0; Lang::ALL.len()];
-                    (v[ix(Lang::En)], v[ix(Lang::Ru)]) = (*e, *r);
-                    (a.clone(), v)
-                })
-                .collect(),
+            app_prior: HashMap::new(),
             learning: d.settings.learning,
             dirty: false,
             dict: Detector::embedded(Lang::ALL),
         };
+        for (a, l, c) in &d.app_prior {
+            u.app_prior
+                .entry(a.clone())
+                .or_insert_with(|| vec![0; Lang::ALL.len()])[ix(*l)] = *c;
+        }
         for (w, l, c) in &d.learned {
             let w = w.to_lowercase();
             if storable(&w, *l) && u.learned_len() < LEARNED_CAP {
@@ -133,14 +130,17 @@ impl UserData {
         d.exceptions = self.exceptions();
         d.autoreplace = self.autoreplace_pairs();
         d.learned = self.learned_rows();
-        // shortcut: app_prior.csv keeps the v1 columns `app,en,ru`; Task 21 stores every language.
-        let mut ap: Vec<_> = self
+        // Rows are written by `io::write_app_prior`, which sorts them; zero counts are left out.
+        d.app_prior = self
             .app_prior
             .iter()
-            .map(|(a, v)| (a.clone(), v[ix(Lang::En)], v[ix(Lang::Ru)]))
+            .flat_map(|(a, v)| {
+                Lang::ALL
+                    .iter()
+                    .filter(|&&l| v[ix(l)] > 0)
+                    .map(move |&l| (a.clone(), l, v[ix(l)]))
+            })
             .collect();
-        ap.sort();
-        d.app_prior = ap;
     }
 
     pub fn take_dirty(&mut self) -> bool {

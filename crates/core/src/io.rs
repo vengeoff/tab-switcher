@@ -203,35 +203,61 @@ pub fn write_learned(rows: &[(String, Lang, u32)]) -> String {
     )
 }
 
-pub fn read_app_prior(text: &str) -> (Vec<(String, u32, u32)>, Report) {
+/// `app_prior.csv`: v2 `app,lang,count` (one row per app and language) or the v1 (wave 1)
+/// header `app,en,ru` (one row per app), told apart by the header.
+pub fn read_app_prior(text: &str) -> (Vec<(String, Lang, u32)>, Report) {
     let mut report = Report::default();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (line, f) in csv_rows(text, &["app", "en", "ru"], None, &mut report) {
+    let mut rows = csv_rows(text, &["app", "lang", "count"], None, &mut report);
+    let v1 = rows.first().is_some_and(|(_, f)| {
+        f.len() == 3
+            && f.iter()
+                .zip(["app", "en", "ru"])
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    });
+    if v1 {
+        rows.remove(0);
+    }
+    for (line, f) in rows {
         let parsed = match f.as_slice() {
-            [a, en, ru] if !a.is_empty() => en
+            [a, en, ru] if v1 && !a.is_empty() => en
                 .parse()
                 .ok()
                 .zip(ru.parse().ok())
-                .map(|(e, r)| (a.clone(), e, r)),
+                .map(|(e, r)| vec![(a.clone(), Lang::En, e), (a.clone(), Lang::Ru, r)]),
+            [a, l, c] if !v1 && !a.is_empty() => Lang::from_code(&l.to_ascii_lowercase())
+                .zip(c.parse().ok())
+                .map(|(l, c)| vec![(a.clone(), l, c)]),
             _ => None,
         };
-        match parsed {
-            None => report.errors.push((line, "expected app,en,ru".into())),
-            Some(row) if seen.insert(row.0.clone()) => out.push(row),
-            Some(_) => report.duplicates += 1,
+        let Some(parsed) = parsed else {
+            let want = if v1 { "app,en,ru" } else { "app,lang,count" };
+            report.errors.push((line, format!("expected {want}")));
+            continue;
+        };
+        for row in parsed {
+            if seen.insert((row.0.clone(), row.1)) {
+                out.push(row);
+            } else {
+                report.duplicates += 1;
+            }
         }
     }
     (out, report)
 }
 
-pub fn write_app_prior(rows: &[(String, u32, u32)]) -> String {
-    let mut r = rows.to_vec();
+/// Always the v2 format.
+pub fn write_app_prior(rows: &[(String, Lang, u32)]) -> String {
+    let mut r: Vec<_> = rows
+        .iter()
+        .map(|(a, l, c)| (a.clone(), l.code(), *c))
+        .collect();
     r.sort();
     write_csv(
-        &["app", "en", "ru"],
+        &["app", "lang", "count"],
         r.into_iter()
-            .map(|(a, e, u)| vec![a, e.to_string(), u.to_string()])
+            .map(|(a, l, c)| vec![a, l.into(), c.to_string()])
             .collect(),
     )
 }
@@ -339,11 +365,33 @@ mod tests {
     }
 
     #[test]
-    fn app_prior_roundtrip() {
-        let rows = vec![(s("com.b"), 1, 2), (s("com.a"), 3, 4)];
-        let out = write_app_prior(&rows);
-        assert_eq!(out, "app,en,ru\ncom.a,3,4\ncom.b,1,2\n");
-        assert_eq!(read_app_prior(&out).0.len(), 2);
+    fn app_prior_v1_to_v2_roundtrip() {
+        use Lang::*;
+        // Wave-1 file: one row per app.
+        let (v, r) = read_app_prior("app,en,ru\ncom.b,1,2\ncom.a,3,0\ncom.b,9,9\nbad,x,1\n");
+        assert_eq!(
+            v,
+            vec![
+                (s("com.b"), En, 1),
+                (s("com.b"), Ru, 2),
+                (s("com.a"), En, 3),
+                (s("com.a"), Ru, 0),
+            ]
+        );
+        assert_eq!((r.duplicates, r.errors.len()), (2, 1));
+        assert_eq!(r.errors[0].0, 5);
+        let out = write_app_prior(&v);
+        assert_eq!(
+            out,
+            "app,lang,count\ncom.a,en,3\ncom.a,ru,0\ncom.b,en,1\ncom.b,ru,2\n"
+        );
+        let (again, r) = read_app_prior(&out);
+        assert!(r.errors.is_empty() && r.duplicates == 0, "{r:?}");
+        assert_eq!(write_app_prior(&again), out);
+        // Unknown language codes (a newer build) are row errors, not fatal.
+        let (v, r) = read_app_prior("app,lang,count\ncom.a,EN,1\ncom.a,zz,4\n");
+        assert_eq!(v, vec![(s("com.a"), En, 1)]);
+        assert_eq!(r.errors, vec![(3, s("expected app,lang,count"))]);
     }
 
     #[test]

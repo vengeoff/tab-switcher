@@ -1,0 +1,17 @@
+version = 1
+enabled = true
+auto_switch = true
+early_switch = false
+fix_two_capitals = true
+learning = true
+sound = true
+excluded_apps = [
+    "com.apple.Terminal",
+    "com.googlecode.iterm2",
+]
+hotkey_convert_last = "double:shift"
+hotkey_convert_selection = "opt+shift+49"
+hotkey_transliterate = "ctrl+opt+17"
+hotkey_toggle_case = "ctrl+opt+8"
+hotkey_pause = "ctrl+opt+shift+35"
+key_delay_us = 300
