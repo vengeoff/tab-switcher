@@ -72,6 +72,8 @@ Counts are deterministic. Total run time in `--release`: 0.4 s (M1 Pro); about 3
 
 `on_key` p99: 3.6–6.3 µs per scenario (wall clock around each call, release, noisy; not asserted).
 
+Since Task 19 the test asserts bars against this baseline for every row except `start_right` (held by its broken counts): recall at most 0.005 below the baseline, precision at least 0.995, or the baseline where it is already lower (`typo` rows).
+
 What the baseline shows:
 
 - Typed in the right layout, sentences are never broken. Three tokens are: `OAuth2` becomes `Oauth2` (two-capitals fix), `.github/workflows/ci.yml` becomes `юпшерги/workflows/ci.yml` and `["derive"]` becomes `хЭвукшмуЭъ` (boundary switch). The last one leaves the layout in Russian, so the following `}` is typed wrong and missed.
