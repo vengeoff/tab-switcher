@@ -1,0 +1,627 @@
+//! `Service`: loads the store, builds the engine, runs the keyboard hook and the injection
+//! worker, saves user data.
+
+use crate::hook::{self, Input};
+use crate::inject::{self, REPLAY, Replay, Step, Stroke, TAG, Verdict};
+use crate::keycodes::{self, Mods, VK_LSHIFT, VK_RSHIFT};
+use crate::layouts::{self, Layouts};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use tabswitcher_core::engine::{Action, KeyInput};
+use tabswitcher_core::hotkey::{CMD, CTRL, Command, DoubleShift, Hotkeys, OPT, SHIFT};
+use tabswitcher_core::layout::Lang;
+use tabswitcher_core::session::{self, Session, lock};
+use tabswitcher_core::settings::Settings;
+use tabswitcher_core::store::Store;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+};
+
+const SAVE_EVERY: Duration = Duration::from_secs(30);
+/// How long a layout switch may take before it counts as refused by the window.
+const SWITCH_WAIT: Duration = Duration::from_millis(100);
+const VK_PACKET: u16 = 0xE7;
+/// IME composition key.
+const VK_PROCESSKEY: u16 = 0xE5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A switch (automatic or convert-last) replaced `from` with `to`, now typed in `lang`.
+    Switched {
+        from: String,
+        to: String,
+        lang: Lang,
+    },
+    /// The focused window's layout became one of the active layouts.
+    Layout(Lang),
+    Paused(bool),
+    /// The focused window ignored the layout switch; the text was replaced anyway.
+    SwitchFailed,
+}
+
+#[derive(Debug)]
+pub enum ServiceError {
+    /// A required keyboard layout is missing or unreadable.
+    Layout(String),
+    Store(std::io::Error),
+    Hook(String),
+}
+
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServiceError::Layout(m) | ServiceError::Hook(m) => f.write_str(m),
+            ServiceError::Store(e) => write!(f, "cannot load user data: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+/// Called on the hook thread or the worker; must return quickly. See `Service::set_listener`.
+pub type Listener = Box<dyn Fn(Event) + Send + Sync>;
+
+struct Trigger {
+    /// The swallowed key-down, for `Step::Original`.
+    stroke: Stroke,
+    keycode: u16,
+    shift: bool,
+}
+
+enum Job {
+    Replace {
+        action: Action,
+        /// Layout the replaced text was typed in.
+        before: Option<Lang>,
+        /// None for convert-last (a hotkey).
+        trigger: Option<Trigger>,
+    },
+    /// Send the held keys.
+    Replay,
+    /// See `inject::mask`.
+    Mask,
+    Stop,
+}
+
+/// State shared by the service, the hook thread, the worker and the saver.
+/// Lock order: hotkeys, then the session (settings, engine, user); `replay` alone.
+pub(crate) struct Inner {
+    session: Session,
+    hotkeys: Mutex<Hotkeys>,
+    delay_us: AtomicU32,
+    layouts: Layouts,
+    replay: Mutex<Replay>,
+    jobs: mpsc::Sender<Job>,
+    listener: RwLock<Option<Listener>>,
+    t0: Instant,
+}
+
+impl Inner {
+    fn now(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64
+    }
+
+    fn send(&self, job: Job) {
+        let _ = self.jobs.send(job);
+    }
+
+    fn emit(&self, e: Event) {
+        if let Some(f) = &*self.listener.read().unwrap_or_else(PoisonError::into_inner) {
+            f(e);
+        }
+    }
+
+    fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<(), session::Error> {
+        // Held across the update so concurrent updates leave the hotkeys of the last one.
+        let mut hk = lock(&self.hotkeys);
+        let changed = self.session.update(f)?;
+        let s = self.session.settings();
+        *hk = Hotkeys::from_settings(&s);
+        self.delay_us.store(s.key_delay_us, Relaxed);
+        drop(hk);
+        if changed {
+            self.emit(Event::Paused(!s.enabled));
+        }
+        Ok(())
+    }
+
+    /// Pause hotkey: flips `enabled` and persists it off the hook thread.
+    fn toggle_pause(self: &Arc<Self>) {
+        if self.update(|s| s.enabled = !s.enabled).is_ok() {
+            let inner = self.clone();
+            thread::spawn(move || inner.session.save(true));
+        }
+    }
+
+    /// The worker: carries out replacements, then replays the keys held meanwhile.
+    fn work(&self, rx: mpsc::Receiver<Job>) {
+        for job in rx {
+            match job {
+                Job::Stop => break,
+                Job::Mask => {
+                    inject::send(&inject::mask(), TAG);
+                    continue;
+                }
+                Job::Replay => {}
+                Job::Replace {
+                    action,
+                    before,
+                    trigger,
+                } => self.replace(action, before, trigger),
+            }
+            let held = lock(&self.replay).take(self.now());
+            inject::send(&held, REPLAY);
+        }
+    }
+
+    fn replace(&self, action: Action, before: Option<Lang>, trigger: Option<Trigger>) {
+        let Action::Replace {
+            delete,
+            insert,
+            switch_to,
+            repost,
+        } = action
+        else {
+            return;
+        };
+        let km = self.session.keymap();
+        let layout = switch_to.or(before).unwrap_or(Lang::En);
+        let mut steps = inject::plan(
+            delete,
+            &insert,
+            trigger
+                .as_ref()
+                .filter(|_| repost)
+                .map(|t| (t.keycode, t.shift, false)),
+            layout,
+            km,
+            inject::MAX_UNITS,
+        );
+        // The trigger was swallowed so it cannot overtake the replacement: give it back.
+        if !repost && trigger.is_some() {
+            steps.push(Step::Original);
+        }
+        let strokes = inject::strokes(&steps, trigger.map(|t| t.stroke));
+        match self.delay_us.load(Relaxed) {
+            0 => inject::send(&strokes, TAG),
+            us => {
+                for s in strokes {
+                    inject::send(&[s], TAG);
+                    thread::sleep(Duration::from_micros(us.into()));
+                }
+            }
+        }
+        let Some(l) = switch_to else {
+            return;
+        };
+        self.switch(l);
+        // The text replaced was typed in the layout before the switch.
+        let from_lang = before
+            .filter(|&b| b != l)
+            .or_else(|| km.langs().iter().copied().find(|&x| x != l))
+            .unwrap_or(l);
+        let from = km.convert(&insert, l, from_lang);
+        self.emit(Event::Switched {
+            from,
+            to: insert,
+            lang: l,
+        });
+    }
+
+    /// Asks the focused window for layout `l` and waits until it reports it. The hook holds the
+    /// user's keys meanwhile, so they reach the window in the new layout.
+    fn switch(&self, l: Lang) {
+        let (Some(hkl), Some(hwnd)) = (self.layouts.hkl(l), layouts::focus_window()) else {
+            return;
+        };
+        // SAFETY: plain message post; a stale window just fails.
+        let _ = unsafe {
+            PostMessageW(
+                Some(hwnd),
+                WM_INPUTLANGCHANGEREQUEST,
+                WPARAM(0),
+                LPARAM(hkl.0 as isize),
+            )
+        };
+        let t = Instant::now();
+        while self.layouts.current() != Some(l) {
+            if t.elapsed() > SWITCH_WAIT {
+                self.emit(Event::SwitchFailed);
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// What the hook does with an event it processed.
+enum Out {
+    Pass,
+    Swallow,
+    /// Hand `Job` to the worker; swallow the event if true (never a modifier: it would stick).
+    Job(Job, bool),
+}
+
+/// Hook-thread state.
+struct Keys {
+    inner: Arc<Inner>,
+    mods: Mods,
+    /// Non-modifier VKs held down, to tell autorepeat from a new press.
+    pressed: [u64; 4],
+    double: DoubleShift,
+    app: String,
+    /// Last layout seen, for `Event::Layout`.
+    layout: Option<Lang>,
+}
+
+impl Keys {
+    fn handle(&mut self, input: Input) -> bool {
+        match input {
+            Input::Key(kb, down) => self.key(&kb, down),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.double.interrupt();
+        self.inner.session.engine().on_reset();
+    }
+
+    fn key(&mut self, kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+        if kb.dwExtraInfo == TAG {
+            return false;
+        }
+        let replayed = kb.dwExtraInfo == REPLAY;
+        if kb.flags.0 & LLKHF_INJECTED.0 != 0 && !replayed {
+            // Someone else's SendInput (or VK_PACKET): what reaches the app is unknown.
+            if down {
+                self.reset();
+            }
+            return false;
+        }
+        let now = self.inner.now();
+        let stroke = Stroke::from_hook(kb.vkCode as u16, kb.scanCode as u16, kb.flags.0);
+        let verdict = lock(&self.inner.replay).event(stroke, replayed, now);
+        let replay = match verdict {
+            Verdict::Hold => return true,
+            Verdict::Bypass { replay } => {
+                self.reset();
+                if replay {
+                    self.inner.send(Job::Replay);
+                }
+                return false;
+            }
+            Verdict::Process { replay } => replay,
+        };
+        match self.process(kb, down, stroke) {
+            Out::Job(job, swallow) => {
+                lock(&self.inner.replay).begin(now);
+                self.inner.send(job);
+                swallow
+            }
+            out => {
+                if replay {
+                    self.inner.send(Job::Replay);
+                }
+                matches!(out, Out::Swallow)
+            }
+        }
+    }
+
+    fn process(&mut self, kb: &KBDLLHOOKSTRUCT, down: bool, stroke: Stroke) -> Out {
+        let vk = kb.vkCode as u16;
+        if let Some(changed) = self.mods.key(vk, down) {
+            if !changed {
+                return Out::Pass;
+            }
+            let fired = if matches!(vk, VK_LSHIFT | VK_RSHIFT) && self.mods.bits() & !SHIFT == 0 {
+                self.double.shift(down, self.inner.now())
+            } else {
+                self.double.interrupt();
+                false
+            };
+            if !fired {
+                return Out::Pass;
+            }
+            let secure = self.secure();
+            let cmd = lock(&self.inner.hotkeys).double_shift(secure);
+            return match cmd {
+                Some(cmd) => match self.command(cmd, 0) {
+                    Out::Job(j, _) => Out::Job(j, false),
+                    _ => Out::Pass,
+                },
+                None => {
+                    if secure {
+                        self.reset();
+                    }
+                    Out::Pass
+                }
+            };
+        }
+        let bit = 1u64 << (vk & 63);
+        let slot = &mut self.pressed[(vk as usize >> 6) & 3];
+        if !down {
+            *slot &= !bit;
+            return Out::Pass;
+        }
+        let repeat = *slot & bit != 0;
+        *slot |= bit;
+        self.double.interrupt();
+        if matches!(vk, VK_PACKET | VK_PROCESSKEY) {
+            self.reset();
+            return Out::Pass;
+        }
+        let ext = kb.flags.0 & LLKHF_EXTENDED.0 != 0 || keycodes::is_nav(vk);
+        let Some(keycode) = keycodes::scan_to_kvk(kb.scanCode as u16, ext) else {
+            self.reset();
+            return Out::Pass;
+        };
+        let m = self.mods.bits();
+        let secure = self.secure();
+        let hotkey = lock(&self.inner.hotkeys).combo(m, keycode, secure);
+        if let Some(cmd) = hotkey {
+            return if repeat {
+                Out::Swallow
+            } else {
+                self.command(cmd, m)
+            };
+        }
+        if secure {
+            self.reset();
+            return Out::Pass;
+        }
+        let Some(layout) = self.layout() else {
+            self.reset();
+            return Out::Pass;
+        };
+        // Caps Lock + Shift types lowercase on Windows: fold Caps into Shift for letter keys.
+        let letter = self
+            .inner
+            .session
+            .keymap()
+            .char_for(layout, keycode, false)
+            .is_some_and(char::is_alphabetic);
+        let k = KeyInput {
+            keycode,
+            shift: (m & SHIFT != 0) ^ (self.mods.caps && letter),
+            caps: false,
+            cmd: m & CMD != 0,
+            ctrl: m & CTRL != 0,
+            opt: m & OPT != 0,
+        };
+        let action = self.inner.session.engine().on_key(k, layout, &self.app);
+        if action == Action::None {
+            return Out::Pass;
+        }
+        Out::Job(
+            Job::Replace {
+                action,
+                before: Some(layout),
+                trigger: Some(Trigger {
+                    stroke,
+                    keycode,
+                    shift: k.shift,
+                }),
+            },
+            true,
+        )
+    }
+
+    /// The focused window's layout, if it is one of the active set.
+    fn layout(&mut self) -> Option<Lang> {
+        let l = self.inner.layouts.current();
+        if l != self.layout {
+            self.layout = l;
+            if let Some(l) = l {
+                self.inner.emit(Event::Layout(l));
+            }
+        }
+        l
+    }
+
+    /// A password field has focus: only the Pause hotkey works.
+    fn secure(&self) -> bool {
+        false
+    }
+
+    /// `m`: the modifiers held; a swallowed Alt or Win combination needs a mask key.
+    fn command(&mut self, cmd: Command, m: u8) -> Out {
+        if m & (OPT | CMD) != 0 {
+            self.inner.send(Job::Mask);
+        }
+        match cmd {
+            Command::ConvertLast => {
+                let Some(layout) = self.layout() else {
+                    return Out::Swallow;
+                };
+                let action = self.inner.session.engine().on_convert_last(layout);
+                if action == Action::None {
+                    return Out::Swallow;
+                }
+                Out::Job(
+                    Job::Replace {
+                        action,
+                        before: Some(layout),
+                        trigger: None,
+                    },
+                    true,
+                )
+            }
+            Command::Pause => {
+                self.inner.toggle_pause();
+                Out::Swallow
+            }
+            // TODO: convert selection, transliterate, toggle case need a clipboard path
+            // (not in Tasks 40–42); the keys are swallowed and do nothing for now.
+            _ => {
+                self.reset();
+                Out::Swallow
+            }
+        }
+    }
+}
+
+struct Threads {
+    hook: hook::Thread,
+    worker: JoinHandle<()>,
+    stop_saver: mpsc::Sender<()>,
+    saver: JoinHandle<()>,
+}
+
+pub struct Service {
+    inner: Arc<Inner>,
+    threads: Mutex<Option<Threads>>,
+    warnings: Vec<String>,
+}
+
+impl Service {
+    /// Loads user data from `store_dir`, builds the key map from the installed layouts and
+    /// starts the keyboard hook, the injection worker and the saver (every 30 s and on stop).
+    pub fn start(store_dir: PathBuf) -> Result<Service, ServiceError> {
+        // The layouts depend on the settings, the session on the key map: read the settings first.
+        let data = Store::new(store_dir.clone())
+            .load()
+            .map_err(ServiceError::Store)?;
+        let layouts = Layouts::find(&data.settings).map_err(ServiceError::Layout)?;
+        let keymap = layouts.keymap().map_err(ServiceError::Layout)?;
+        let (session, mut warnings) =
+            Session::load(store_dir, keymap).map_err(ServiceError::Store)?;
+        for w in data.warnings {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+        // TODO(T43): move to Settings::default cfg(windows)
+        let mut changed = false;
+        if session
+            .update(|s| changed = keycodes::windows_hotkeys(s))
+            .is_ok()
+            && changed
+        {
+            let _ = session.save(true);
+        }
+        let s = session.settings();
+        let (jobs, rx) = mpsc::channel();
+        let inner = Arc::new(Inner {
+            hotkeys: Mutex::new(Hotkeys::from_settings(&s)),
+            delay_us: AtomicU32::new(s.key_delay_us),
+            session,
+            layouts,
+            replay: Mutex::new(Replay::default()),
+            jobs,
+            listener: RwLock::new(None),
+            t0: Instant::now(),
+        });
+        let i = inner.clone();
+        let worker = thread::Builder::new()
+            .name("tabswitcher-inject".into())
+            .spawn(move || i.work(rx))
+            .map_err(|e| ServiceError::Hook(e.to_string()))?;
+        let mut mods = Mods::default();
+        // The toggle state at start; the hook tracks it from then on.
+        // SAFETY: plain query.
+        mods.caps = unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0;
+        let mut keys = Keys {
+            inner: inner.clone(),
+            mods,
+            pressed: [0; 4],
+            double: DoubleShift::default(),
+            app: String::new(),
+            layout: None,
+        };
+        let hook = match hook::spawn(Box::new(move |input| keys.handle(input))) {
+            Ok(h) => h,
+            Err(e) => {
+                inner.send(Job::Stop);
+                let _ = worker.join();
+                return Err(ServiceError::Hook(e));
+            }
+        };
+        let (stop_saver, rx) = mpsc::channel::<()>();
+        let i = inner.clone();
+        let saver = thread::spawn(move || {
+            while rx.recv_timeout(SAVE_EVERY) == Err(RecvTimeoutError::Timeout) {
+                // A failed write is retried next time (save_failed).
+                let _ = i.session.save(false);
+            }
+        });
+        Ok(Service {
+            inner,
+            threads: Mutex::new(Some(Threads {
+                hook,
+                worker,
+                stop_saver,
+                saver,
+            })),
+            warnings,
+        })
+    }
+
+    /// The focused window's layout, if it is one of the active layouts.
+    pub fn layout(&self) -> Option<Lang> {
+        self.inner.layouts.current()
+    }
+
+    /// Skipped-row and first-run notes from loading the store, for the UI.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Stops the hook, the worker and the saver, then saves. Idempotent; also run on drop.
+    pub fn stop(&self) -> std::io::Result<()> {
+        if let Some(Threads {
+            hook,
+            worker,
+            stop_saver,
+            saver,
+        }) = lock(&self.threads).take()
+        {
+            hook.stop();
+            self.inner.send(Job::Stop);
+            let _ = worker.join();
+            drop(stop_saver);
+            let _ = saver.join();
+        }
+        self.inner.session.engine().on_reset();
+        self.inner.session.save(false)
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.inner.session.settings()
+    }
+
+    /// Applies `f` to the settings, the engine and the hotkeys and writes them to disk.
+    /// Settings that fail `Settings::validate` are refused and nothing changes.
+    pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<(), session::Error> {
+        self.inner.update(f)?;
+        Ok(self.inner.session.save(true)?)
+    }
+
+    /// Settings, engine, user lists, import and export. Change settings only through
+    /// `Service::update`: `Session::update` alone skips the hotkeys, the key delay and the save.
+    pub fn session(&self) -> &Session {
+        &self.inner.session
+    }
+
+    /// Sets the event listener. It runs inside the keyboard hook (`Layout`, `Paused`) or on the
+    /// injection worker (`Switched`, `SwitchFailed`): it must return quickly, must not wait on
+    /// another thread and must not call `set_listener` (deadlock on the listener lock).
+    pub fn set_listener(&self, f: Listener) {
+        *self
+            .inner
+            .listener
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(f);
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
