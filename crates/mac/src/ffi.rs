@@ -155,20 +155,37 @@ impl From<Settings> for FfiSettings {
 impl FfiSettings {
     /// Copies the fields the UI edits onto `s`. `version` and the v2 fields the UI does not
     /// carry yet (languages, layouts, apps, hint) are kept.
+    /// Destructured without `..`: a new field must be handled here or the build fails.
     fn apply(self, s: &mut Settings) {
-        s.enabled = self.enabled;
-        s.auto_switch = self.auto_switch;
-        s.early_switch = self.early_switch;
-        s.fix_two_capitals = self.fix_two_capitals;
-        s.learning = self.learning;
-        s.sound = self.sound;
-        s.excluded_apps = self.excluded_apps;
-        s.hotkey_convert_last = self.hotkey_convert_last;
-        s.hotkey_convert_selection = self.hotkey_convert_selection;
-        s.hotkey_transliterate = self.hotkey_transliterate;
-        s.hotkey_toggle_case = self.hotkey_toggle_case;
-        s.hotkey_pause = self.hotkey_pause;
-        s.key_delay_us = self.key_delay_us;
+        let FfiSettings {
+            version: _,
+            enabled,
+            auto_switch,
+            early_switch,
+            fix_two_capitals,
+            learning,
+            sound,
+            excluded_apps,
+            hotkey_convert_last,
+            hotkey_convert_selection,
+            hotkey_transliterate,
+            hotkey_toggle_case,
+            hotkey_pause,
+            key_delay_us,
+        } = self;
+        s.enabled = enabled;
+        s.auto_switch = auto_switch;
+        s.early_switch = early_switch;
+        s.fix_two_capitals = fix_two_capitals;
+        s.learning = learning;
+        s.sound = sound;
+        s.excluded_apps = excluded_apps;
+        s.hotkey_convert_last = hotkey_convert_last;
+        s.hotkey_convert_selection = hotkey_convert_selection;
+        s.hotkey_transliterate = hotkey_transliterate;
+        s.hotkey_toggle_case = hotkey_toggle_case;
+        s.hotkey_pause = hotkey_pause;
+        s.key_delay_us = key_delay_us;
     }
 }
 

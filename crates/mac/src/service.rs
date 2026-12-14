@@ -303,7 +303,8 @@ impl Service {
         Ok(self.inner.session.save(true)?)
     }
 
-    /// Settings, engine, user lists, import and export.
+    /// Settings, engine, user lists, import and export. Change settings only through
+    /// `Service::update`: `Session::update` alone skips the hotkeys, the key delay and the save.
     pub fn session(&self) -> &Session {
         &self.inner.session
     }

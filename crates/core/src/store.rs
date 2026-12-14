@@ -55,7 +55,7 @@ impl Store {
             }),
             None => Settings::default(),
         };
-        // v1 files say `version = 1`; the next save writes them as the current version.
+        // v1 files say `version = 1`; in memory they are the current version (save writes it too).
         settings.version = settings.version.max(Settings::VERSION);
         if settings.languages.len() > MAX_LANGUAGES {
             settings.languages.truncate(MAX_LANGUAGES);
@@ -159,7 +159,13 @@ impl Store {
 
     /// Each file is written atomically (temp file in the same dir, then rename).
     pub fn save(&self, d: &Data) -> std::io::Result<()> {
-        let settings = toml::to_string_pretty(&d.settings).map_err(std::io::Error::other)?;
+        // Always this build's version, even over a file from a newer build: only the fields this
+        // build knows are written, so the newer build must not trust its own fields to be there.
+        let settings = Settings {
+            version: Settings::VERSION,
+            ..d.settings.clone()
+        };
+        let settings = toml::to_string_pretty(&settings).map_err(std::io::Error::other)?;
         self.write("settings.toml", &settings)?;
         self.write("exceptions.txt", &io::write_words(&d.exceptions))?;
         self.write("autoreplace.csv", &io::write_pairs(&d.autoreplace))?;
@@ -504,6 +510,13 @@ bad,yy,1
         assert_eq!(st.languages, [Lang::En, Lang::Ru]);
         assert_eq!(st.layouts.len(), 1);
         assert!(st.apps["com.x"].strict);
+        // Saved by this build: its own version, since the newer fields are gone.
+        Store::new(dir.clone()).save(&d).unwrap();
+        let saved = fs::read_to_string(dir.join("settings.toml")).unwrap();
+        assert!(
+            saved.starts_with(&format!("version = {}\n", Settings::VERSION)),
+            "{saved}"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

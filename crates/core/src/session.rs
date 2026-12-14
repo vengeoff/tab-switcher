@@ -2,7 +2,7 @@
 //! engine, the user data and the store; the platform layer (crates/mac, the Windows port)
 //! adds the keyboard hook, layout switching, injection and its threads around it.
 //!
-//! Lock order: settings, engine, user (store is a leaf). Locks ignore poison: a panic caught
+//! Lock order: store, settings, engine, user (`save` holds the store while it reads the rest). Locks ignore poison: a panic caught
 //! in a keyboard callback must not turn every later keystroke into another panic.
 
 use crate::detect::{Detector, Evidence};
