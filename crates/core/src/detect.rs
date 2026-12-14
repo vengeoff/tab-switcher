@@ -19,6 +19,8 @@ const APP_BIAS: f32 = 0.5;
 /// in the typed one: every raise tried (0.05-0.5) loses code-switched words typed in the previous
 /// word's layout (`PDF`, `Kubernetes` after a Russian word) in the `mixed` eval.
 const CTX_BIAS: f32 = 0.5;
+/// MARGIN grows by this in a strict app (terminals, code editors; Task 27).
+const STRICT_BIAS: f32 = 0.5;
 /// Several readings would switch: the best one wins only by this much `score` over the next.
 /// Not tuned yet: no shipped language pair shares a script.
 const MULTI_MARGIN: f32 = 0.8;
@@ -465,7 +467,8 @@ impl Detector {
             .max(near(&o, o_ok, om, other_lang))
             - STRAY * tn.saturating_sub(on) as f32;
         let stray_t = STRAY * on.saturating_sub(tn) as f32;
-        let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang);
+        let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang)
+            + if ctx.strict { STRICT_BIAS } else { 0.0 };
         let wins = |st: f32| so >= MIN_OTHER && so - st > m;
         // Switch only if `so` beats both typed scores; the typed typo search runs only then.
         if wins(self.score_clean(&t, t_ok, typed_lang) - stray_t)
@@ -941,6 +944,19 @@ mod tests {
             ..Ev::default()
         };
         assert!(!pre("ghbd", En, "прив", &ev));
+    }
+
+    #[test]
+    fn strict_app_needs_a_wider_margin() {
+        let strict = Ctx {
+            strict: true,
+            ..Ctx::default()
+        };
+        let pair = |t, tl, o, ctx| D.decide_pair(t, tl, o, flip(tl), &NoEv, "", ctx);
+        assert_eq!(pair("ghbdtn", En, "привет", strict), Switch);
+        // A narrow win switches only outside a strict app.
+        assert_eq!(pair("ште", Ru, "int", Ctx::default()), Switch);
+        assert_eq!(pair("ште", Ru, "int", strict), Keep);
     }
 
     #[test]

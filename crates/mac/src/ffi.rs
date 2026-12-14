@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use tabswitcher_core::io;
 use tabswitcher_core::layout::Lang;
 use tabswitcher_core::session::{self, Session};
-use tabswitcher_core::settings::Settings;
+use tabswitcher_core::settings::{AppProfile, Settings};
 use tabswitcher_core::store::Store;
 
 #[derive(Debug, PartialEq, Eq, uniffi::Error)]
@@ -129,6 +129,47 @@ pub struct FfiSettings {
     pub hotkey_toggle_case: String,
     pub hotkey_pause: String,
     pub key_delay_us: u32,
+    /// Per-app profiles, by bundle id.
+    pub apps: Vec<FfiAppProfile>,
+}
+
+/// `Settings::apps` entry (Task 27).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAppProfile {
+    /// Bundle id.
+    pub app: String,
+    /// No automatic switch; the hotkeys still work.
+    pub manual_only: bool,
+    /// None: the global setting.
+    pub early_switch: Option<bool>,
+    pub strict: bool,
+    /// None: the global setting.
+    pub key_delay_us: Option<u32>,
+}
+
+impl FfiAppProfile {
+    fn new(app: String, p: AppProfile) -> FfiAppProfile {
+        let AppProfile {
+            manual_only,
+            early_switch,
+            strict,
+            key_delay_us,
+        } = p;
+        FfiAppProfile {
+            app,
+            manual_only,
+            early_switch,
+            strict,
+            key_delay_us,
+        }
+    }
+}
+
+/// The profile `app` gets without one of its own: strict for terminals and code editors.
+#[uniffi::export]
+pub fn default_app_profile(app: String) -> FfiAppProfile {
+    let p = Settings::default().profile(&app);
+    FfiAppProfile::new(app, p)
 }
 
 impl From<Settings> for FfiSettings {
@@ -148,13 +189,18 @@ impl From<Settings> for FfiSettings {
             hotkey_toggle_case: s.hotkey_toggle_case,
             hotkey_pause: s.hotkey_pause,
             key_delay_us: s.key_delay_us,
+            apps: s
+                .apps
+                .into_iter()
+                .map(|(a, p)| FfiAppProfile::new(a, p))
+                .collect(),
         }
     }
 }
 
 impl FfiSettings {
     /// Copies the fields the UI edits onto `s`. `version` and the v2 fields the UI does not
-    /// carry yet (languages, layouts, apps, hint) are kept.
+    /// carry yet (languages, layouts, hint) are kept.
     /// Destructured without `..`: a new field must be handled here or the build fails.
     fn apply(self, s: &mut Settings) {
         let FfiSettings {
@@ -172,6 +218,7 @@ impl FfiSettings {
             hotkey_toggle_case,
             hotkey_pause,
             key_delay_us,
+            apps,
         } = self;
         s.enabled = enabled;
         s.auto_switch = auto_switch;
@@ -186,6 +233,18 @@ impl FfiSettings {
         s.hotkey_toggle_case = hotkey_toggle_case;
         s.hotkey_pause = hotkey_pause;
         s.key_delay_us = key_delay_us;
+        s.apps = apps
+            .into_iter()
+            .map(|p| {
+                let profile = AppProfile {
+                    manual_only: p.manual_only,
+                    early_switch: p.early_switch,
+                    strict: p.strict,
+                    key_delay_us: p.key_delay_us,
+                };
+                (p.app, profile)
+            })
+            .collect();
     }
 }
 
@@ -510,10 +569,13 @@ mod tests {
         let mut s = c.settings();
         s.sound = true;
         s.version = 7;
+        s.apps
+            .push(default_app_profile("com.microsoft.VSCode".into()));
         c.set_settings(s).unwrap();
         let d = Store::new(dir.clone()).load().unwrap().settings;
         assert!(d.sound && d.hint && d.version == 2, "{d:?}");
         assert_eq!(d.languages, [Lang::Ru, Lang::En]);
+        assert!(d.apps["com.microsoft.VSCode"].strict, "{d:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -86,11 +86,8 @@ fn sets_ctx(form: &str) -> bool {
     form.chars().count() >= CTX_MIN
 }
 
-fn ctx(prev: Option<Lang>) -> Ctx {
-    Ctx {
-        prev,
-        ..Ctx::default()
-    }
+fn ctx(prev: Option<Lang>, strict: bool) -> Ctx {
+    Ctx { prev, strict }
 }
 
 /// A key as pressed: (keycode, shift, caps lock).
@@ -329,7 +326,7 @@ impl Engine {
         };
         if letter || here.is_numeric() || (!self.cur.is_empty() && matches!(here, '\'' | '-')) {
             self.token.push(false);
-            self.push(here, key, layout)
+            self.push(here, key, layout, app)
         } else {
             // A letter in no layout here: `/` in `src/main.rs` glues, `,` (RU `б`) never gets here.
             let glue = self
@@ -456,6 +453,14 @@ impl Engine {
             .retro(&before.typed, lang, &r, to, &*self.user)
     }
 
+    /// Per-event delay for the synthetic events of an action in `app`.
+    pub fn key_delay_us(&self, app: &str) -> u32 {
+        self.settings
+            .profile(app)
+            .key_delay_us
+            .unwrap_or(self.settings.key_delay_us)
+    }
+
     fn excluded(&self, app: &str) -> bool {
         self.settings.excluded_apps.iter().any(|a| a == app)
     }
@@ -466,7 +471,7 @@ impl Engine {
         }
     }
 
-    fn push(&mut self, here: char, key: Key, layout: Lang) -> Action {
+    fn push(&mut self, here: char, key: Key, layout: Lang, app: &str) -> Action {
         if self.cur.is_empty() {
             self.cur.clear();
             self.cur.lang = layout;
@@ -474,7 +479,13 @@ impl Engine {
         self.cur.keys.push(key);
         self.cur.typed.push(here);
         let s = &self.settings;
-        let early = if s.auto_switch && s.early_switch && !self.cur.switched && self.cur.len() > 3 {
+        let p = s.profile(app);
+        let early = if s.auto_switch
+            && !p.manual_only
+            && p.early_switch.unwrap_or(s.early_switch)
+            && !self.cur.switched
+            && self.cur.len() > 3
+        {
             fill(&self.keymap, &self.cur, &mut self.readings);
             let (c, n) = cands(&self.cur, &self.readings);
             self.detector
@@ -483,7 +494,7 @@ impl Engine {
                     self.cur.lang,
                     &c[..n],
                     &*self.user,
-                    ctx(self.ctx),
+                    ctx(self.ctx, p.strict),
                 )
                 .filter(|&l| token_ok(self.glue, l))
         } else {
@@ -549,10 +560,18 @@ impl Engine {
             self.flush_pending();
             return replace(delete, r, None);
         }
-        let to = if self.settings.auto_switch && !w.switched {
+        let p = self.settings.profile(app);
+        let to = if self.settings.auto_switch && !p.manual_only && !w.switched {
             let (c, n) = cands(w, &self.readings);
             self.detector
-                .decide(&w.typed, w.lang, &c[..n], &*self.user, app, ctx(self.ctx))
+                .decide(
+                    &w.typed,
+                    w.lang,
+                    &c[..n],
+                    &*self.user,
+                    app,
+                    ctx(self.ctx, p.strict),
+                )
                 .filter(|&l| token_ok(self.glue, l))
         } else {
             None
@@ -1016,6 +1035,51 @@ mod tests {
         // Only the fresh word is converted, not the stale `ghb`.
         assert_eq!(s.typ("dtn", En), none(3));
         assert_eq!(s.convert(), rep(3, "вет", Some(Ru), false));
+    }
+
+    #[test]
+    fn app_profiles() {
+        use crate::settings::AppProfile;
+        let profile = |p: AppProfile| {
+            Sim::new(
+                |s| {
+                    s.apps.insert(APP.into(), p);
+                    s.key_delay_us = 7;
+                },
+                Stub::default(),
+            )
+        };
+        // Manual only: no switch at all, the hotkey still converts.
+        let mut s = profile(AppProfile {
+            manual_only: true,
+            ..AppProfile::default()
+        });
+        assert_eq!(s.typ("ghbdtn ", En), none(7));
+        assert_eq!(s.convert(), rep(7, "привет ", Some(Ru), false));
+        // Early switch off for the app: the word switches at the boundary.
+        let mut s = profile(AppProfile {
+            early_switch: Some(false),
+            key_delay_us: Some(3000),
+            ..AppProfile::default()
+        });
+        assert_eq!(
+            s.typ("ghbdtn ", En),
+            with_last(none(7), rep(6, "привет", Some(Ru), true))
+        );
+        assert_eq!((s.e.key_delay_us(APP), s.e.key_delay_us("x")), (3000, 7));
+        // Strict (built in for code editors): no early switch, a wider margin.
+        let mut s = Sim::new(|_| {}, Stub::default());
+        let vscode = |s: &mut Sim, c| {
+            let k = s.key(c, Ru);
+            s.e.on_key(k, Ru, "com.microsoft.VSCode")
+        };
+        let acts: Vec<Action> = "ште ".chars().map(|c| vscode(&mut s, c)).collect();
+        assert_eq!(acts, none(4));
+        s.layout = Ru;
+        assert_eq!(
+            s.typ("ште ", Ru).last(),
+            Some(&rep(3, "int", Some(En), true))
+        );
     }
 
     #[test]

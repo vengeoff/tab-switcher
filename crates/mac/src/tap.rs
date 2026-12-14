@@ -255,7 +255,7 @@ fn key_down(
     let hotkey = lock(&inner.hotkeys).combo(m, keycode, secure);
     if let Some(cmd) = hotkey {
         if ev.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) == 0 {
-            command(inner, cmd, proxy);
+            command(inner, cmd, proxy, &st.app);
         }
         return CallbackResult::Drop;
     }
@@ -291,10 +291,11 @@ fn key_down(
             inner.session.keymap(),
             inject::MAX_UNITS,
         );
-        inject::post(&steps, Some(proxy), None, inner.delay_us.load(Relaxed));
+        let delay = inner.session.engine().key_delay_us(&st.app);
+        inject::post(&steps, Some(proxy), None, delay);
         return CallbackResult::Drop;
     }
-    perform(inner, action, proxy, Some(ev))
+    perform(inner, action, proxy, Some(ev), &st.app)
 }
 
 /// Right after an automatic switch the system may still type in the old layout: a key that
@@ -324,7 +325,7 @@ fn flags_changed(inner: &Arc<Inner>, st: &mut State, proxy: CGEventTapProxy, ev:
     let secure = secure_input();
     let cmd = lock(&inner.hotkeys).double_shift(secure);
     match cmd {
-        Some(cmd) => command(inner, cmd, proxy),
+        Some(cmd) => command(inner, cmd, proxy, &st.app),
         None if secure => inner.session.engine().on_reset(),
         None => {}
     }
@@ -336,12 +337,12 @@ fn secure_input() -> bool {
     unsafe { IsSecureEventInputEnabled() != 0 }
 }
 
-fn command(inner: &Arc<Inner>, cmd: Command, proxy: CGEventTapProxy) {
+fn command(inner: &Arc<Inner>, cmd: Command, proxy: CGEventTapProxy, app: &str) {
     match cmd {
         Command::ConvertLast => {
             if let Some(layout) = inner.layout() {
                 let a = inner.session.engine().on_convert_last(layout);
-                perform(inner, a, proxy, None);
+                perform(inner, a, proxy, None, app);
             }
         }
         Command::Pause => inner.toggle_pause(),
@@ -350,12 +351,13 @@ fn command(inner: &Arc<Inner>, cmd: Command, proxy: CGEventTapProxy) {
 }
 
 /// Carries out an engine action inside the callback. `original` is the triggering key-down,
-/// None for convert-last.
+/// None for convert-last. `app`: the frontmost app, for its key delay.
 fn perform(
     inner: &Arc<Inner>,
     action: Action,
     proxy: CGEventTapProxy,
     original: Option<&CGEvent>,
+    app: &str,
 ) -> CallbackResult {
     let Action::Replace {
         delete,
@@ -387,7 +389,8 @@ fn perform(
         inner.session.keymap(),
         inject::MAX_UNITS,
     );
-    inject::post(&steps, Some(proxy), original, inner.delay_us.load(Relaxed));
+    let delay = inner.session.engine().key_delay_us(app);
+    inject::post(&steps, Some(proxy), original, delay);
     if let Some(l) = switch_to {
         // The text replaced was typed in the layout before the switch.
         let from_lang = before

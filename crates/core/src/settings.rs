@@ -39,14 +39,31 @@ pub struct Settings {
     pub hint: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Per-app overrides (Task 27). `excluded_apps` stays the "off completely" list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AppProfile {
+    /// No automatic switch; the hotkeys still work.
     pub manual_only: bool,
+    /// Overrides `Settings::early_switch`.
     pub early_switch: Option<bool>,
+    /// A higher margin and no early switch.
     pub strict: bool,
+    /// Overrides `Settings::key_delay_us` (Electron and Java apps drop fast synthetic events).
     pub key_delay_us: Option<u32>,
 }
+
+/// Terminals and code editors type commands and identifiers: strict unless the user has a
+/// profile of their own. A trailing `*` matches a prefix; case is ignored (Windows exe names).
+pub const BUILTIN_STRICT: [&str; 7] = [
+    "com.apple.Terminal",
+    "com.googlecode.iterm2",
+    "com.microsoft.VSCode",
+    "dev.zed.Zed",
+    "com.jetbrains.*",
+    "windowsterminal.exe",
+    "code.exe",
+];
 
 /// Language codes this build does not know (a file from a newer build) are dropped, not fatal:
 /// a parse error would quarantine the whole file.
@@ -72,6 +89,23 @@ impl Settings {
         }
         Ok(())
     }
+
+    /// The user's profile of `app`, else the built-in one, else the defaults.
+    pub fn profile(&self, app: &str) -> AppProfile {
+        if let Some(p) = self.apps.get(app) {
+            return *p;
+        }
+        let builtin = |p: &str| match p.strip_suffix('*') {
+            Some(pre) => app
+                .get(..pre.len())
+                .is_some_and(|a| a.eq_ignore_ascii_case(pre)),
+            None => app.eq_ignore_ascii_case(p),
+        };
+        AppProfile {
+            strict: BUILTIN_STRICT.iter().any(|p| builtin(p)),
+            ..AppProfile::default()
+        }
+    }
 }
 
 impl Default for Settings {
@@ -96,5 +130,27 @@ impl Default for Settings {
             apps: BTreeMap::new(),
             hint: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_user_then_builtin_then_default() {
+        let mut s = Settings::default();
+        for app in ["com.microsoft.VSCode", "com.jetbrains.intellij", "Code.exe"] {
+            assert!(s.profile(app).strict, "{app}");
+        }
+        for app in ["com.jetbrains", "com.apple.Safari", ""] {
+            assert_eq!(s.profile(app), AppProfile::default(), "{app}");
+        }
+        let own = AppProfile {
+            manual_only: true,
+            ..AppProfile::default()
+        };
+        s.apps.insert("com.microsoft.VSCode".into(), own);
+        assert_eq!(s.profile("com.microsoft.VSCode"), own);
     }
 }

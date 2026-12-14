@@ -62,6 +62,8 @@ struct Sim {
     layout: Lang,
     engine: Engine,
     km: KeyMap,
+    /// Frontmost app (its profile applies).
+    app: &'static str,
     /// Duration of every `on_key` call, ns, and whether the key was Space (a word boundary).
     times: Vec<(u32, bool)>,
 }
@@ -97,6 +99,7 @@ impl Sim {
                 user,
             ),
             km: KeyMap::us_russian(),
+            app: APP,
             times: Vec::new(),
         }
     }
@@ -115,7 +118,7 @@ impl Sim {
             ..KeyInput::default()
         };
         let t = Instant::now();
-        let a = self.engine.on_key(k, self.layout, APP);
+        let a = self.engine.on_key(k, self.layout, self.app);
         self.times
             .push((t.elapsed().as_nanos() as u32, keycode == SPACE));
         let repost = match a {
@@ -438,7 +441,20 @@ fn eval_engine() {
             w.typo = true;
         }
     }
+    // Task 27: a code editor (built-in strict profile) on tokens and mixed text, both starts.
+    let mut code = tokens();
+    code.extend(mixed());
+    sim.app = "com.microsoft.VSCode";
+    let strict = run(
+        &mut sim,
+        &code,
+        |l, rng| if chance(rng, 0.5) { other(l) } else { l },
+        MANUAL_SWITCH,
+        5,
+    );
+    sim.app = APP;
     let scenarios = [
+        ("strict", strict),
         ("start_right", run(&mut sim, &base, |l, _| l, 0.0, 1)),
         ("start_wrong", run(&mut sim, &base, |l, _| other(l), 0.0, 2)),
         ("mixed", run(&mut sim, &mixed(), |l, _| l, MANUAL_SWITCH, 3)),
