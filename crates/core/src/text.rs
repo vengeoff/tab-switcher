@@ -1,29 +1,46 @@
 use crate::detect::Detector;
-use crate::layout::{KeyMap, Lang};
+use crate::layout::{KeyMap, Lang, Script};
 
-/// Converts the whole text to one layout: the other script when only one is present,
-/// else the reading whose words score higher.
+/// Converts the whole text from one active layout to another. When only one script is present,
+/// only layouts of another script are targets; of several targets (or with no single script)
+/// the reading whose words score higher wins, the first on a tie.
 pub fn convert_selection(keymap: &KeyMap, det: &Detector, text: &str) -> (String, Lang) {
     let latin = text.chars().any(|c| c.is_ascii_alphabetic());
     let cyrillic = text.chars().any(|c| matches!(c, '\u{400}'..='\u{4ff}'));
-    let ru = keymap.convert(text, Lang::En, Lang::Ru);
-    let en = keymap.convert(text, Lang::Ru, Lang::En);
+    let only = match (latin, cyrillic) {
+        (true, false) => Some(Script::Latin),
+        (false, true) => Some(Script::Cyrillic),
+        _ => None,
+    };
+    let langs = keymap.langs();
+    let pairs = || {
+        langs
+            .iter()
+            .flat_map(|&f| langs.iter().map(move |&t| (f, t)))
+            .filter(|(f, t)| f != t)
+    };
+    let flip = |&(f, t): &(Lang, Lang)| only.is_some_and(|s| f.script() == s && t.script() != s);
+    let pairs: Vec<(Lang, Lang)> = if pairs().any(|p| flip(&p)) {
+        pairs().filter(flip).collect()
+    } else {
+        pairs().collect()
+    };
     // Clamped so one implausible word does not make both sums -inf.
     let sum = |s: &str, lang| -> f32 {
         s.split_whitespace()
             .map(|w| det.score(w, lang).max(-10.0))
             .sum()
     };
-    let to_ru = if latin != cyrillic {
-        latin
-    } else {
-        sum(&ru, Lang::Ru) >= sum(&en, Lang::En)
-    };
-    if to_ru {
-        (ru, Lang::Ru)
-    } else {
-        (en, Lang::En)
+    let mut best: Option<(String, Lang, f32)> = None;
+    for (from, to) in pairs {
+        let s = keymap.convert(text, from, to);
+        let v = sum(&s, to);
+        if best.as_ref().is_none_or(|b| v > b.2) {
+            best = Some((s, to, v));
+        }
     }
+    let (s, l, _) = best.expect("a key map with two layouts");
+    (s, l)
 }
 
 /// ГОСТ 7.79-2000 system B, except `щ` = `shch` (the strict `shh` is still read back).
@@ -172,7 +189,7 @@ mod tests {
 
     #[test]
     fn selection_converts_to_the_more_plausible_reading() {
-        let (km, d) = (KeyMap::us_russian(), Detector::embedded());
+        let (km, d) = (KeyMap::us_russian(), Detector::embedded(Lang::ALL));
         let c = |t| convert_selection(&km, &d, t);
         assert_eq!(c("ghbdtn vbh"), ("привет мир".into(), Ru));
         assert_eq!(c("руддщ цщкдв"), ("hello world".into(), En));

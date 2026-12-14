@@ -15,25 +15,35 @@ const STRAY: f32 = 1.0;
 const MARGIN: f32 = 0.8;
 /// MARGIN shrinks by APP_BIAS * (P(other | app) - 0.5).
 const APP_BIAS: f32 = 0.5;
+/// Several readings would switch: the best one wins only by this much `score` over the next.
+/// Not tuned yet: no shipped language pair shares a script.
+const MULTI_MARGIN: f32 = 0.8;
 /// Never switch to a reading scoring below this (URLs, file names: `google.com`).
 const MIN_OTHER: f32 = -1.9;
 /// Typed with punctuation inside and at most this many letters after stripping (`a.m.`, `Ph.D.`)
 /// is replaced only by a dictionary word.
 const ABBR_MAX: usize = 4;
 /// Length-2 words switch only to one of the top N dictionary words.
-const TOP_SHORT: usize = 5_000;
+pub const TOP_SHORT: usize = 5_000;
 /// A typed dictionary word yields to an other reading at least this many times more frequent
 /// (subtitle junk: `dct` 12 vs `все` 722 378). Not lower: `руку` must survive `here` (150x).
 pub const FREQ_RATIO: u64 = 1_000;
 /// Length 2 only: against one of the top TOP_TINY words this ratio suffices (`lf` vs `да` is 63x).
-const TOP_TINY: usize = 100;
+pub const TOP_TINY: usize = 100;
 const FREQ_RATIO_TINY: u64 = 30;
 /// Early switch: minimum prefix length. 4, not 3: a 4-letter acronym (`tldr`) is complete and hits the exception list before it can be switched.
 const PREFIX_MIN: usize = 4;
 /// Early switch: the other reading must start one of the top N dictionary words.
-const TOP_PREFIX: usize = 50_000;
+pub const TOP_PREFIX: usize = 50_000;
 /// Early switch: a typed trigram at least this costly (-log10 P * 1000) marks garbage.
 const PREFIX_TRI_COST: u64 = 3_000;
+
+/// Service keys of the model files (they sort before every word): the unseen-trigram cost in
+/// `*.tri.fst`; the counts at ranks TOP_TINY, TOP_SHORT and TOP_PREFIX in `*.dict.fst`.
+pub const KEY_FLOOR: &str = "\u{1}";
+pub const KEY_TOP_TINY: &str = "\u{2}";
+pub const KEY_TOP_SHORT: &str = "\u{3}";
+pub const KEY_TOP_PREFIX: &str = "\u{4}";
 
 pub struct LangModel {
     dict: fst::Map<&'static [u8]>,
@@ -47,20 +57,23 @@ pub struct LangModel {
 }
 
 impl LangModel {
-    fn new(dict: &'static [u8], tri: &'static [u8]) -> LangModel {
+    fn new(lang: Lang) -> LangModel {
+        let (dict, tri) = match lang {
+            Lang::En => (EN_DICT, EN_TRI),
+            Lang::Ru => (RU_DICT, RU_TRI),
+            #[cfg(test)]
+            Lang::Xx => (RU_DICT, RU_TRI),
+        };
         let dict = fst::Map::new(dict).expect("embedded dict");
         let tri = fst::Map::new(tri).expect("embedded trigrams");
-        let floor = tri.get("\u{1}").expect("trigram floor");
-        let mut counts = dict.stream().into_values();
-        let mut nth = |n: usize| *counts.select_nth_unstable_by(n - 1, |a, b| b.cmp(a)).1;
-        let (top_tiny, top_short, top_prefix) = (nth(TOP_TINY), nth(TOP_SHORT), nth(TOP_PREFIX));
+        let key = |m: &fst::Map<&[u8]>, k| m.get(k).expect("model service key");
         LangModel {
+            floor: key(&tri, KEY_FLOOR),
+            top_tiny: key(&dict, KEY_TOP_TINY),
+            top_short: key(&dict, KEY_TOP_SHORT),
+            top_prefix: key(&dict, KEY_TOP_PREFIX),
             dict,
             tri,
-            floor,
-            top_tiny,
-            top_short,
-            top_prefix,
         }
     }
 
@@ -105,14 +118,23 @@ impl LangModel {
 }
 
 pub struct Detector {
-    en: LangModel,
-    ru: LangModel,
+    /// Indexed by `Lang as usize`; None for languages not loaded.
+    models: Vec<Option<LangModel>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decision {
+enum Decision {
     Keep,
     Switch,
+}
+
+/// Context of the word beyond its own letters.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ctx {
+    /// Language of the previous word (Task 23).
+    pub prev: Option<Lang>,
+    /// Stricter switching for the app (Task 27).
+    pub strict: bool,
 }
 
 /// User-specific evidence; implemented by learn::UserData in Task 7. Default impl = no evidence.
@@ -138,20 +160,13 @@ fn margin(ev: &dyn Evidence, app: &str, other_lang: Lang) -> f32 {
     MARGIN - APP_BIAS * (ev.app_prior(app, other_lang) - 0.5)
 }
 
-fn is_letter(c: char, lang: Lang) -> bool {
-    match lang {
-        Lang::En => c.is_ascii_lowercase(),
-        Lang::Ru => ('а'..='я').contains(&c) || c == 'ё',
-    }
-}
-
 /// Lowercase, strip outer non-letters; false when a non-letter other than `-` (and `'` for EN) is left inside.
 pub(crate) fn clean(word: &str, lang: Lang) -> (String, bool) {
     let lower = word.to_lowercase();
-    let w = lower.trim_matches(|c| !is_letter(c, lang));
+    let w = lower.trim_matches(|c| !lang.is_letter(c));
     let ok = w
         .chars()
-        .all(|c| is_letter(c, lang) || c == '-' || (c == '\'' && lang == Lang::En));
+        .all(|c| lang.is_letter(c) || c == '-' || (c == '\'' && lang == Lang::En));
     (w.to_string(), ok)
 }
 
@@ -167,23 +182,30 @@ fn impossible(w: &str, lang: Lang) -> bool {
     }
     match lang {
         Lang::Ru => w.starts_with(['ъ', 'ь', 'ы']),
+        #[cfg(test)]
+        Lang::Xx => impossible(w, Lang::Ru),
         Lang::En => w.chars().count() >= 5 && !w.contains(['a', 'e', 'i', 'o', 'u', 'y']),
     }
 }
 
 impl Detector {
-    pub fn embedded() -> Detector {
-        Detector {
-            en: LangModel::new(EN_DICT, EN_TRI),
-            ru: LangModel::new(RU_DICT, RU_TRI),
+    /// Models of `langs`; the others stay unloaded (asking about them panics).
+    pub fn embedded(langs: &[Lang]) -> Detector {
+        let mut models: Vec<Option<LangModel>> = Vec::new();
+        for &l in langs {
+            if models.len() <= l as usize {
+                models.resize_with(l as usize + 1, || None);
+            }
+            models[l as usize] = Some(LangModel::new(l));
         }
+        Detector { models }
     }
 
     fn model(&self, lang: Lang) -> &LangModel {
-        match lang {
-            Lang::En => &self.en,
-            Lang::Ru => &self.ru,
-        }
+        self.models
+            .get(lang as usize)
+            .and_then(Option::as_ref)
+            .unwrap_or_else(|| panic!("no model loaded for {lang:?}"))
     }
 
     /// Exact dictionary lookup (with the `ё` -> `е` fallback `decide` uses).
@@ -211,11 +233,67 @@ impl Detector {
         -(sum as f32) / (n as f32) / 1000.0
     }
 
+    /// The reading `score` likes best (the first on a tie); None only for no candidates.
+    pub fn best_reading(&self, cands: &[(Lang, &str)]) -> Option<Lang> {
+        let mut best: Option<(Lang, f32)> = None;
+        for &(l, r) in cands {
+            let s = self.score(r, l);
+            if best.is_none_or(|(_, b)| s > b) {
+                best = Some((l, s));
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    /// None = keep; Some(l) = switch to layout `l`. `cands`: the same keys read in the other
+    /// layouts. Every reading that would win against `typed` alone (`decide_pair`) is a
+    /// candidate; a reading equal to `typed` never is. One candidate wins outright; of several,
+    /// the best `score` wins by MULTI_MARGIN, else `ctx.prev` if it is one of them, else keep.
     pub fn decide(
         &self,
         typed: &str,
         typed_lang: Lang,
+        cands: &[(Lang, &str)],
+        ev: &dyn Evidence,
+        app: &str,
+        ctx: Ctx,
+    ) -> Option<Lang> {
+        let (mut best, mut second, mut n, mut prev_ok) = (None, f32::NEG_INFINITY, 0, false);
+        for &(l, o) in cands {
+            if o == typed || self.decide_pair(typed, typed_lang, o, l, ev, app) == Decision::Keep {
+                continue;
+            }
+            if cands.len() == 1 {
+                return Some(l);
+            }
+            n += 1;
+            prev_ok |= ctx.prev == Some(l);
+            let s = self.score(o, l);
+            match best {
+                Some((_, b)) if b >= s => second = second.max(s),
+                _ => {
+                    second = best.map_or(second, |(_, b)| b);
+                    best = Some((l, s));
+                }
+            }
+        }
+        let (l, b) = best?;
+        if n == 1 || b - second > MULTI_MARGIN {
+            Some(l)
+        } else if prev_ok {
+            ctx.prev
+        } else {
+            None
+        }
+    }
+
+    /// `typed` in `typed_lang` against one reading `other` in `other_lang`.
+    fn decide_pair(
+        &self,
+        typed: &str,
+        typed_lang: Lang,
         other: &str,
+        other_lang: Lang,
         ev: &dyn Evidence,
         app: &str,
     ) -> Decision {
@@ -223,7 +301,6 @@ impl Detector {
         if typed.chars().any(char::is_numeric) {
             return Keep;
         }
-        let other_lang = typed_lang.other();
         let ((t, t_ok), (o, o_ok)) = (clean(typed, typed_lang), clean(other, other_lang));
         let (tn, on) = (t.chars().count(), o.chars().count());
         // Typed needs a letter of its own; the length rule uses the longer reading because outer
@@ -269,45 +346,65 @@ impl Detector {
         }
     }
 
-    /// Mid-word early switch: true only with very high confidence (see rules).
+    /// Mid-word early switch, only with very high confidence: the typed prefix is garbage that
+    /// starts no word, and a reading of the same length starts a frequent word. Several such
+    /// readings: `ctx.prev` if it is one of them, else none.
     pub fn decide_prefix(
         &self,
         typed: &str,
         typed_lang: Lang,
-        other: &str,
+        cands: &[(Lang, &str)],
         ev: &dyn Evidence,
-    ) -> bool {
+        ctx: Ctx,
+    ) -> Option<Lang> {
         let n = typed.chars().count();
         if n < PREFIX_MIN || typed.chars().any(char::is_numeric) {
-            return false;
+            return None;
         }
-        let other_lang = typed_lang.other();
-        let ((t, t_ok), (o, o_ok)) = (clean(typed, typed_lang), clean(other, other_lang));
         // Both readings must be pure letters: no stripping, nothing implausible (so typed has >= PREFIX_MIN letters).
-        if !(t_ok && o_ok && t.chars().count() == n && o.chars().count() == n) {
-            return false;
-        }
-        if ev.is_exception(&t)
+        let letters = |w: &str, l: Lang| {
+            let (c, ok) = clean(w, l);
+            (ok && c.chars().count() == n).then_some(c)
+        };
+        let t = letters(typed, typed_lang)?;
+        // Cheap first: a reading with punctuation inside rules out most words.
+        let ok = |l, o: &str| o != typed && letters(o, l).is_some();
+        if !cands.iter().any(|&(l, o)| ok(l, o))
+            || ev.is_exception(&t)
             || ev.is_exception_prefix(&t)
             || ev.learned(&t, typed_lang) >= LEARNED_K
         {
-            return false;
+            return None;
         }
-        let (tm, om) = (self.model(typed_lang), self.model(other_lang));
-        (impossible(&t, typed_lang) || tm.costs(&t, false).1 >= PREFIX_TRI_COST)
-            && !tm.has_prefix(&t, 0)
-            && om.has_prefix(&o, om.top_prefix)
+        let tm = self.model(typed_lang);
+        if !((impossible(&t, typed_lang) || tm.costs(&t, false).1 >= PREFIX_TRI_COST)
+            && !tm.has_prefix(&t, 0))
+        {
+            return None;
+        }
+        let starts_word = |l, o: &str| {
+            let om = self.model(l);
+            o != typed && letters(o, l).is_some_and(|o| om.has_prefix(&o, om.top_prefix))
+        };
+        let mut sw = cands.iter().filter(|&&(l, o)| starts_word(l, o));
+        let first = sw.next()?.0;
+        if sw.next().is_none() {
+            return Some(first);
+        }
+        ctx.prev
+            .filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::KeyMap;
     use Decision::*;
     use Lang::*;
     use std::sync::LazyLock;
 
-    static D: LazyLock<Detector> = LazyLock::new(Detector::embedded);
+    static D: LazyLock<Detector> = LazyLock::new(|| Detector::embedded(Lang::ALL));
 
     struct NoEv;
     impl Evidence for NoEv {}
@@ -339,8 +436,17 @@ mod tests {
         }
     }
 
+    fn flip(l: Lang) -> Lang {
+        if l == En { Ru } else { En }
+    }
+
+    fn pre(typed: &str, lang: Lang, other: &str, ev: &dyn Evidence) -> bool {
+        D.decide_prefix(typed, lang, &[(flip(lang), other)], ev, Ctx::default())
+            .is_some()
+    }
+
     fn d(typed: &str, lang: Lang, other: &str) -> Decision {
-        D.decide(typed, lang, other, &NoEv, "")
+        D.decide_pair(typed, lang, other, flip(lang), &NoEv, "")
     }
 
     #[test]
@@ -375,7 +481,7 @@ mod tests {
         ] {
             assert_eq!(d(typed, En, other), Keep, "{typed}");
         }
-        assert!(!D.decide_prefix("''''", En, "ээээ", &NoEv));
+        assert!(!pre("''''", En, "ээээ", &NoEv));
     }
 
     #[test]
@@ -391,12 +497,18 @@ mod tests {
             exc: vec!["ghbdtn"],
             ..Ev::default()
         };
-        assert_eq!(D.decide("Ghbdtn", En, "Привет", &ev, ""), Keep);
+        assert_eq!(
+            D.decide_pair("Ghbdtn", En, "Привет", flip(En), &ev, ""),
+            Keep
+        );
         let ev = Ev {
             learned: vec![("ghbdtn", En)],
             ..Ev::default()
         };
-        assert_eq!(D.decide("ghbdtn", En, "привет", &ev, ""), Keep);
+        assert_eq!(
+            D.decide_pair("ghbdtn", En, "привет", flip(En), &ev, ""),
+            Keep
+        );
     }
 
     #[test]
@@ -405,7 +517,10 @@ mod tests {
             learned: vec![("руддщ", Ru)],
             ..Ev::default()
         };
-        assert_eq!(D.decide("hello", En, "руддщ", &ev, ""), Switch);
+        assert_eq!(
+            D.decide_pair("hello", En, "руддщ", flip(En), &ev, ""),
+            Switch
+        );
     }
 
     #[test]
@@ -489,8 +604,8 @@ mod tests {
             exc: vec!["dct", "lf"],
             ..Ev::default()
         };
-        assert_eq!(D.decide("dct", En, "все", &ev, ""), Keep);
-        assert_eq!(D.decide("lf", En, "да", &ev, ""), Keep);
+        assert_eq!(D.decide_pair("dct", En, "все", flip(En), &ev, ""), Keep);
+        assert_eq!(D.decide_pair("lf", En, "да", flip(En), &ev, ""), Keep);
     }
 
     #[test]
@@ -526,13 +641,19 @@ mod tests {
         assert!(margin(&to_ru(0.9), "", Ru) < margin(&NoEv, "", Ru));
         assert!(margin(&to_ru(0.1), "", Ru) > margin(&NoEv, "", Ru));
         // Prior never overrides a clear case.
-        assert_eq!(D.decide("hello", En, "руддщ", &to_ru(1.0), ""), Keep);
-        assert_eq!(D.decide("ghbdtn", En, "привет", &to_ru(0.0), ""), Switch);
+        assert_eq!(
+            D.decide_pair("hello", En, "руддщ", flip(En), &to_ru(1.0), ""),
+            Keep
+        );
+        assert_eq!(
+            D.decide_pair("ghbdtn", En, "привет", flip(En), &to_ru(0.0), ""),
+            Switch
+        );
     }
 
     #[test]
     fn prefix_switches_only_on_garbage() {
-        let p = |t, l, o| D.decide_prefix(t, l, o, &NoEv);
+        let p = |t, l, o| pre(t, l, o, &NoEv);
         assert!(p("ghbd", En, "прив"));
         assert!(p("Ghbdt", En, "Приве"));
         assert!(p("руддщ", Ru, "hello"));
@@ -545,6 +666,71 @@ mod tests {
             exc: vec!["ghbd"],
             ..Ev::default()
         };
-        assert!(!D.decide_prefix("ghbd", En, "прив", &ev));
+        assert!(!pre("ghbd", En, "прив", &ev));
+    }
+
+    #[test]
+    fn several_candidates_tie_keeps_unless_context_picks() {
+        let km = KeyMap::en_ru_xx();
+        let det = Detector::embedded(&[En, Ru, Xx]);
+        let (ru, xx) = (km.convert("ghbdtn", En, Ru), km.convert("ghbdtn", En, Xx));
+        assert_eq!((ru.as_str(), xx.as_str()), ("привет", "привет"));
+        let cands = [(Ru, ru.as_str()), (Xx, xx.as_str())];
+        let decide = |prev| {
+            det.decide(
+                "ghbdtn",
+                En,
+                &cands,
+                &NoEv,
+                "",
+                Ctx {
+                    prev,
+                    strict: false,
+                },
+            )
+        };
+        assert_eq!(decide(None), None);
+        assert_eq!(decide(Some(Xx)), Some(Xx));
+        assert_eq!(decide(Some(Ru)), Some(Ru));
+        assert_eq!(decide(Some(En)), None);
+        let prefix = |prev| {
+            det.decide_prefix(
+                "ghbd",
+                En,
+                &[(Ru, "прив"), (Xx, "прив")],
+                &NoEv,
+                Ctx {
+                    prev,
+                    strict: false,
+                },
+            )
+        };
+        assert_eq!(prefix(None), None);
+        assert_eq!(prefix(Some(Xx)), Some(Xx));
+        assert_eq!(det.best_reading(&cands), Some(Ru));
+    }
+
+    #[test]
+    fn reading_equal_to_typed_is_no_candidate() {
+        let km = KeyMap::en_ru_xx();
+        let det = Detector::embedded(&[En, Ru, Xx]);
+        let (en, xx) = (km.convert("руддщ", Ru, En), km.convert("руддщ", Ru, Xx));
+        assert_eq!(xx, "руддщ");
+        let cands = [(En, en.as_str()), (Xx, xx.as_str())];
+        assert_eq!(
+            det.decide("руддщ", Ru, &cands, &NoEv, "", Ctx::default()),
+            Some(En)
+        );
+        assert_eq!(
+            det.decide(
+                "hello",
+                En,
+                &[(Ru, "руддщ"), (Xx, "руддщ")],
+                &NoEv,
+                "",
+                Ctx::default()
+            ),
+            None
+        );
     }
 }

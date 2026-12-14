@@ -1,6 +1,10 @@
 use fst::MapBuilder;
 use std::collections::BTreeMap;
 use std::{env, fs, io::BufWriter, path::Path};
+use tabswitcher_core::detect::{
+    KEY_FLOOR, KEY_TOP_PREFIX, KEY_TOP_SHORT, KEY_TOP_TINY, TOP_PREFIX, TOP_SHORT, TOP_TINY,
+};
+use tabswitcher_core::layout::Lang;
 
 mod gen_eval;
 
@@ -8,26 +12,13 @@ const TOP_WORDS: usize = 200_000;
 const K: f64 = 0.1;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 
-struct Lang {
-    code: &'static str,
-    /// Letters allowed in a word.
-    allowed: fn(char) -> bool,
-    /// Alphabet size plus one for the `$` end marker.
-    v: f64,
-}
+/// Shipped languages and their alphabet size plus one for the `$` end marker.
+const LANGS: [(Lang, f64); 2] = [(Lang::En, 28.0), (Lang::Ru, 34.0)];
 
-const LANGS: [Lang; 2] = [
-    Lang {
-        code: "en",
-        allowed: |c| c.is_ascii_lowercase() || c == '\'',
-        v: 28.0,
-    },
-    Lang {
-        code: "ru",
-        allowed: |c| ('а'..='я').contains(&c) || c == 'ё',
-        v: 34.0,
-    },
-];
+/// Chars allowed in a dictionary word: the alphabet, plus the apostrophe for English.
+fn allowed(lang: Lang, c: char) -> bool {
+    lang.is_letter(c) || (lang == Lang::En && c == '\'')
+}
 
 /// Character trigrams of `^^word$`.
 fn trigrams(word: &str) -> Vec<String> {
@@ -41,7 +32,7 @@ fn cost(tri_weight: f64, ctx_weight: f64, v: f64) -> u64 {
 }
 
 /// All words filtered to the language alphabet, by count descending (ties: word bytes ascending).
-fn ranked(text: &str, lang: &Lang) -> Vec<(String, u64)> {
+fn ranked(text: &str, lang: Lang) -> Vec<(String, u64)> {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for line in text.lines() {
         let Some((w, n)) = line.split_once(' ') else {
@@ -51,7 +42,7 @@ fn ranked(text: &str, lang: &Lang) -> Vec<(String, u64)> {
         let (len, Ok(n)) = (w.chars().count(), n.trim().parse::<u64>()) else {
             continue;
         };
-        if (1..=24).contains(&len) && w.chars().all(lang.allowed) {
+        if (1..=24).contains(&len) && w.chars().all(|c| allowed(lang, c)) {
             *counts.entry(w).or_default() += n;
         }
     }
@@ -61,7 +52,7 @@ fn ranked(text: &str, lang: &Lang) -> Vec<(String, u64)> {
 }
 
 /// Top words by count, sorted by word for the fst builder.
-fn parse(text: &str, lang: &Lang) -> Vec<(String, u64)> {
+fn parse(text: &str, lang: Lang) -> Vec<(String, u64)> {
     let mut v = ranked(text, lang);
     v.truncate(TOP_WORDS);
     v.sort();
@@ -89,8 +80,20 @@ fn trigram_model(words: &[(String, u64)], v: f64) -> BTreeMap<String, u64> {
     // Unseen trigram: cost in a context of median weight, so it is neither free nor extreme.
     let mut cw: Vec<f64> = ctx.values().copied().collect();
     cw.sort_by(f64::total_cmp);
-    out.insert("\u{1}".into(), cost(0.0, cw[cw.len() / 2], v));
+    out.insert(KEY_FLOOR.into(), cost(0.0, cw[cw.len() / 2], v));
     out
+}
+
+/// Counts at ranks TOP_TINY, TOP_SHORT and TOP_PREFIX under their service keys, which sort
+/// before every word.
+fn thresholds(words: &[(String, u64)]) -> [(String, u64); 3] {
+    let mut c: Vec<u64> = words.iter().map(|w| w.1).collect();
+    c.sort_unstable_by(|a, b| b.cmp(a));
+    [
+        (KEY_TOP_TINY.into(), c[TOP_TINY - 1]),
+        (KEY_TOP_SHORT.into(), c[TOP_SHORT - 1]),
+        (KEY_TOP_PREFIX.into(), c[TOP_PREFIX - 1]),
+    ]
 }
 
 fn write_fst<V: Copy + Into<u64>>(path: &Path, map: impl Iterator<Item = (String, V)>) -> u64 {
@@ -122,21 +125,21 @@ fn main() {
     };
     fs::create_dir_all(out).unwrap();
     let mut total = 0;
-    for lang in &LANGS {
-        let text = fs::read_to_string(Path::new(corpus).join(format!("{0}_full.txt", lang.code)))
-            .unwrap_or_else(|e| panic!("{}: {e}", lang.code));
+    for (lang, v) in LANGS {
+        let code = lang.code();
+        let text = fs::read_to_string(Path::new(corpus).join(format!("{code}_full.txt")))
+            .unwrap_or_else(|e| panic!("{code}: {e}"));
         let words = parse(&text, lang);
-        let dict = Path::new(out).join(format!("{}.dict.fst", lang.code));
-        let tri = Path::new(out).join(format!("{}.tri.fst", lang.code));
+        let dict = Path::new(out).join(format!("{code}.dict.fst"));
+        let tri = Path::new(out).join(format!("{code}.tri.fst"));
         let (a, b) = (
-            write_fst(&dict, words.iter().cloned()),
-            write_fst(&tri, trigram_model(&words, lang.v).into_iter()),
+            write_fst(
+                &dict,
+                thresholds(&words).into_iter().chain(words.iter().cloned()),
+            ),
+            write_fst(&tri, trigram_model(&words, v).into_iter()),
         );
-        println!(
-            "{}: {} words, dict {a} B, tri {b} B",
-            lang.code,
-            words.len()
-        );
+        println!("{code}: {} words, dict {a} B, tri {b} B", words.len());
         total += a + b;
     }
     println!("total {total} B");
@@ -162,8 +165,7 @@ mod tests {
 
     #[test]
     fn parse_filters_and_orders() {
-        let en = &LANGS[0];
-        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", en);
+        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", Lang::En);
         assert_eq!(
             w,
             [("b".into(), 5), ("hello".into(), 10), ("the".into(), 8)]
@@ -173,7 +175,7 @@ mod tests {
     #[test]
     fn model_has_floor_and_sorted_keys() {
         let m = trigram_model(&[("кот".into(), 10)], 34.0);
-        assert!(m.contains_key("\u{1}") && m.contains_key("^^к"));
-        assert_eq!(m.keys().next().unwrap(), "\u{1}");
+        assert!(m.contains_key(KEY_FLOOR) && m.contains_key("^^к"));
+        assert_eq!(m.keys().next().unwrap(), KEY_FLOOR);
     }
 }

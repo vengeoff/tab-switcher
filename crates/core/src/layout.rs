@@ -1,24 +1,68 @@
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
     En,
     Ru,
+    /// Test-only copy of Ru (same model, alphabet and script): a third language for multi-candidate tests.
+    #[cfg(test)]
+    Xx,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Script {
+    Latin,
+    Cyrillic,
 }
 
 impl Lang {
-    pub fn other(self) -> Lang {
+    /// Every shipped language; `ALL[i] as usize == i`, so `Lang as usize` indexes per-language tables.
+    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru];
+
+    /// ISO 639-1.
+    pub fn code(self) -> &'static str {
         match self {
-            Lang::En => Lang::Ru,
-            Lang::Ru => Lang::En,
+            Lang::En => "en",
+            Lang::Ru => "ru",
+            #[cfg(test)]
+            Lang::Xx => "xx",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Option<Lang> {
+        Lang::ALL.iter().copied().find(|l| l.code() == s)
+    }
+
+    pub fn script(self) -> Script {
+        match self {
+            Lang::En => Script::Latin,
+            Lang::Ru => Script::Cyrillic,
+            #[cfg(test)]
+            Lang::Xx => Script::Cyrillic,
+        }
+    }
+
+    /// Lowercase letters of the alphabet. The single source of truth for alphabet checks.
+    pub fn is_letter(self, c: char) -> bool {
+        match self {
+            Lang::En => c.is_ascii_lowercase(),
+            Lang::Ru => ('а'..='я').contains(&c) || c == 'ё',
+            #[cfg(test)]
+            Lang::Xx => Lang::Ru.is_letter(c),
         }
     }
 }
 
+/// Upper bound on the languages of one `KeyMap`, so callers can keep per-language data on the stack.
+pub const MAX_LANGS: usize = 8;
+
 #[derive(Default)]
 struct Table {
-    by_key: HashMap<(u16, bool), char>,
+    /// Indexed by keycode: [unshifted, shifted]. An array, not a map: the hot path reads it per key.
+    by_key: Vec<[Option<char>; 2]>,
     by_char: HashMap<char, (u16, bool)>,
 }
 
@@ -26,8 +70,11 @@ impl Table {
     fn new(rows: &[(u16, char, char)]) -> Table {
         let mut t = Table::default();
         for &(k, lo, hi) in rows {
-            t.by_key.insert((k, false), lo);
-            t.by_key.insert((k, true), hi);
+            let k = k as usize;
+            if t.by_key.len() <= k {
+                t.by_key.resize(k + 1, [None; 2]);
+            }
+            t.by_key[k] = [Some(lo), Some(hi)];
         }
         // Chars on several keys: unshifted wins, then earlier row wins.
         for shift in [false, true] {
@@ -41,33 +88,50 @@ impl Table {
     }
 }
 
+/// (keycode, unshifted char, shifted char).
+pub type Row = (u16, char, char);
+
+/// One layout per language: the active language set.
 pub struct KeyMap {
-    en: Table,
-    ru: Table,
+    langs: Vec<Lang>,
+    tables: Vec<Table>,
 }
 
 impl KeyMap {
-    /// rows: (keycode, unshifted char, shifted char). Built at runtime by crates/mac via UCKeyTranslate.
-    pub fn new(en: &[(u16, char, char)], ru: &[(u16, char, char)]) -> KeyMap {
+    /// Per language, rows: (keycode, unshifted char, shifted char). Built at runtime by crates/mac
+    /// via UCKeyTranslate. Panics on a repeated language or more than `MAX_LANGS` tables.
+    pub fn new(tables: &[(Lang, &[Row])]) -> KeyMap {
+        let langs: Vec<Lang> = tables.iter().map(|t| t.0).collect();
+        assert!(langs.len() <= MAX_LANGS, "more than {MAX_LANGS} layouts");
+        assert!(
+            langs
+                .iter()
+                .enumerate()
+                .all(|(i, l)| !langs[..i].contains(l)),
+            "one layout per language"
+        );
         KeyMap {
-            en: Table::new(en),
-            ru: Table::new(ru),
+            langs,
+            tables: tables.iter().map(|t| Table::new(t.1)).collect(),
         }
     }
 
-    fn table(&self, lang: Lang) -> &Table {
-        match lang {
-            Lang::En => &self.en,
-            Lang::Ru => &self.ru,
-        }
+    /// The active set, in the given order.
+    pub fn langs(&self) -> &[Lang] {
+        &self.langs
+    }
+
+    fn table(&self, lang: Lang) -> Option<&Table> {
+        let i = self.langs.iter().position(|&l| l == lang)?;
+        Some(&self.tables[i])
     }
 
     pub fn char_for(&self, lang: Lang, keycode: u16, shift: bool) -> Option<char> {
-        self.table(lang).by_key.get(&(keycode, shift)).copied()
+        self.table(lang)?.by_key.get(keycode as usize)?[shift as usize]
     }
 
     pub fn key_for(&self, lang: Lang, ch: char) -> Option<(u16, bool)> {
-        self.table(lang).by_char.get(&ch).copied()
+        self.table(lang)?.by_char.get(&ch).copied()
     }
 
     /// Char-by-char via physical key. Unmapped chars pass through unchanged.
@@ -83,12 +147,22 @@ impl KeyMap {
 
     /// Fixtures matching macOS ABC + Russian.
     pub fn us_russian() -> KeyMap {
-        KeyMap::new(US, RU_MAC)
+        KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_MAC)])
     }
 
     /// Fixtures matching macOS ABC + RussianWin.
     pub fn us_russian_pc() -> KeyMap {
-        KeyMap::new(US, RU_PC)
+        KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_PC)])
+    }
+
+    /// EN plus two copies of RU: `Xx` has `є` where RU has `ё` (multi-candidate tests).
+    #[cfg(test)]
+    pub(crate) fn en_ru_xx() -> KeyMap {
+        let xx: Vec<_> = RU_MAC
+            .iter()
+            .map(|&r| if r.0 == 42 { (42, 'є', 'Є') } else { r })
+            .collect();
+        KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_MAC), (Lang::Xx, &xx)])
     }
 }
 
@@ -281,27 +355,37 @@ mod tests {
             (KeyMap::us_russian(), RU_MAC),
             (KeyMap::us_russian_pc(), RU_PC),
         ] {
-            for (from, rows) in [(Lang::En, US), (Lang::Ru, ru)] {
+            for (from, to, rows) in [(Lang::En, Lang::Ru, US), (Lang::Ru, Lang::En, ru)] {
                 for &(_, lo, hi) in rows {
                     for ch in [lo, hi] {
                         let Some((k, s)) = km.key_for(from, ch) else {
                             panic!("{ch} unmapped")
                         };
-                        let there = km.char_for(from.other(), k, s).unwrap();
+                        let there = km.char_for(to, k, s).unwrap();
                         // Chars sharing a key-pair with another char can't be inverted (e.g. Ru ',').
-                        if km.key_for(from.other(), there) == Some((k, s)) {
+                        if km.key_for(to, there) == Some((k, s)) {
                             let s_in = ch.to_string();
-                            let out = km.convert(
-                                &km.convert(&s_in, from, from.other()),
-                                from.other(),
-                                from,
-                            );
+                            let out = km.convert(&km.convert(&s_in, from, to), to, from);
                             assert_eq!(out, s_in);
                         }
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn codes_and_indexes() {
+        for (i, &l) in Lang::ALL.iter().enumerate() {
+            assert_eq!(l as usize, i);
+            assert_eq!(Lang::from_code(l.code()), Some(l));
+        }
+        assert_eq!(Lang::from_code("de"), None);
+        assert_eq!(Lang::from_code("EN"), None);
+        assert!(Lang::Ru.is_letter('ё') && !Lang::Ru.is_letter('Ё') && !Lang::En.is_letter('я'));
+        let km = KeyMap::new(&[(Lang::Ru, RU_MAC), (Lang::En, US)]);
+        assert_eq!(km.langs(), [Lang::Ru, Lang::En]);
+        assert_eq!(km.char_for(Lang::Xx, 0, false), None);
     }
 
     #[test]

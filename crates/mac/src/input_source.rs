@@ -7,7 +7,7 @@ use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use std::ffi::c_void;
-use tabswitcher_core::layout::{KeyMap, Lang};
+use tabswitcher_core::layout::{KeyMap, Lang, Row};
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -61,11 +61,8 @@ pub struct Source {
     pub id: String,
 }
 
-/// The EN and RU layouts the app works with, chosen once at start.
-pub struct Sources {
-    en: Source,
-    ru: Source,
-}
+/// One layout per supported language, chosen once at start: the active set.
+pub struct Sources(Vec<(Lang, Source)>);
 
 // SAFETY: TIS input sources are immutable CF objects; CF retain/release is thread-safe.
 unsafe impl Send for Sources {}
@@ -133,26 +130,34 @@ fn enabled_layouts() -> Vec<CFType> {
 }
 
 impl Sources {
-    /// The current layout if it is EN/RU, else ABC/US for EN, else the first enabled one per language.
+    /// Per supported language (the first of a layout's languages decides): the current layout,
+    /// else a preferred one (ABC/US for EN), else the first enabled one. Needs two languages.
     pub fn find() -> Result<Sources, String> {
-        let layouts: Vec<(CFType, String, Vec<String>)> = enabled_layouts()
+        let layouts: Vec<(CFType, String, Option<Lang>)> = enabled_layouts()
             .into_iter()
             .map(|s| {
-                let (id, langs) = (id_of(&s), languages(&s));
-                (s, id, langs)
+                let (id, lang) = (
+                    id_of(&s),
+                    languages(&s).first().and_then(|c| Lang::from_code(c)),
+                );
+                (s, id, lang)
             })
             .collect();
         let cur = current_source().map(|s| id_of(&s)).unwrap_or_default();
-        let pick = |lang: &str, preferred: &[&str]| {
+        let preferred = |lang| match lang {
+            Lang::En => &["com.apple.keylayout.ABC", "com.apple.keylayout.US"][..],
+            Lang::Ru => &["com.apple.keylayout.Russian"][..],
+        };
+        let pick = |lang: Lang| {
             let cands: Vec<_> = layouts
                 .iter()
-                .filter(|(_, _, l)| l.iter().any(|x| x == lang))
+                .filter(|(_, _, l)| *l == Some(lang))
                 .collect();
             let best = cands
                 .iter()
                 .find(|(_, id, _)| *id == cur)
                 .or_else(|| {
-                    preferred
+                    preferred(lang)
                         .iter()
                         .find_map(|p| cands.iter().find(|(_, id, _)| id == p))
                 })
@@ -162,32 +167,42 @@ impl Sources {
                 id: id.clone(),
             })
         };
-        let en = pick("en", &["com.apple.keylayout.ABC", "com.apple.keylayout.US"]).ok_or(
-            "no English keyboard layout enabled (System Settings > Keyboard > Input Sources)",
-        )?;
-        let ru = pick("ru", &["com.apple.keylayout.Russian"]).ok_or(
-            "no Russian keyboard layout enabled (System Settings > Keyboard > Input Sources)",
-        )?;
-        Ok(Sources { en, ru })
-    }
-
-    pub fn get(&self, lang: Lang) -> &Source {
-        match lang {
-            Lang::En => &self.en,
-            Lang::Ru => &self.ru,
+        let found: Vec<(Lang, Source)> = Lang::ALL
+            .iter()
+            .filter_map(|&l| Some((l, pick(l)?)))
+            .collect();
+        if found.len() < 2 {
+            let missing: Vec<&str> = Lang::ALL
+                .iter()
+                .filter(|l| !found.iter().any(|f| f.0 == **l))
+                .map(|l| l.code())
+                .collect();
+            return Err(format!(
+                "no keyboard layout enabled for {} (System Settings > Keyboard > Input Sources)",
+                missing.join(", ")
+            ));
         }
+        Ok(Sources(found))
     }
 
-    /// Language of the current input source; None if it is neither chosen layout.
+    pub fn get(&self, lang: Lang) -> Option<&Source> {
+        self.0.iter().find(|s| s.0 == lang).map(|s| &s.1)
+    }
+
+    /// Language of the current input source; None if it is none of the chosen layouts.
     pub fn current(&self) -> Option<Lang> {
         let id = id_of(&current_source()?);
-        [Lang::En, Lang::Ru]
-            .into_iter()
-            .find(|&l| self.get(l).id == id)
+        self.0.iter().find(|s| s.1.id == id).map(|s| s.0)
     }
 
     pub fn keymap(&self) -> Result<KeyMap, String> {
-        Ok(KeyMap::new(&self.en.rows()?, &self.ru.rows()?))
+        let rows = self
+            .0
+            .iter()
+            .map(|(l, s)| Ok((*l, s.rows()?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let tables: Vec<(Lang, &[Row])> = rows.iter().map(|(l, r)| (*l, r.as_slice())).collect();
+        Ok(KeyMap::new(&tables))
     }
 }
 
@@ -252,13 +267,13 @@ mod tests {
     fn keymap_from_system() {
         let s = Sources::find().unwrap();
         for l in [Lang::En, Lang::Ru] {
-            let src = s.get(l);
+            let src = s.get(l).unwrap();
             let rows = src.rows().unwrap();
             let line: Vec<String> = rows.iter().map(|(k, a, b)| format!("{k}={a}{b}")).collect();
             println!("{}: {}", src.id, line.join(" "));
         }
         println!("current: {:?}", s.current());
-        let fixture = match s.ru.id.as_str() {
+        let fixture = match s.get(Lang::Ru).unwrap().id.as_str() {
             "com.apple.keylayout.Russian" => KeyMap::us_russian(),
             "com.apple.keylayout.RussianWin" => KeyMap::us_russian_pc(),
             other => panic!("no fixture for {other}"),

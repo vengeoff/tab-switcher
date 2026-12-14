@@ -44,7 +44,7 @@ Callback logic, no OS and no events posted:
 
     cargo test --release -p tabswitcher-mac bench -- --ignored --nocapture
 
-Prints keys / replacements / p50 / p99 / max for 2 004 keystrokes of mixed RU/EN text typed in the right layout (half) and the wrong one (half), including `Engine::on_key` and `inject::plan` for each replacement (`crates/mac/src/service.rs`, module `bench`). The test fails if p99 >= 1 ms. It excludes OS overhead (event delivery, `frontmostApplication`, `IsSecureEventInputEnabled`, event posting).
+Prints keys / replacements / p50 / p99 / max for 2 004 keystrokes of mixed RU/EN text typed in the right layout (half) and the wrong one (half), including `Engine::on_key` and `inject::plan` for each replacement (`crates/mac/src/service.rs`, module `bench`). The test fails if p99 >= 1 ms. It excludes OS overhead (event delivery, `frontmostApplication`, `IsSecureEventInputEnabled`, event posting). Since Task 19 the same keystrokes are typed once untimed first: the models are no longer scanned at start, so their pages fault in on first use, a one-time cost that is not callback logic (cold first pass: p99 about 6.5 us).
 
 Real tap callback durations (needs a human typing, no synthetic events are posted by tooling):
 

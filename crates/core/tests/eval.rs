@@ -2,7 +2,7 @@
 //! Run with `cargo test --release -p tabswitcher-core --test eval -- --nocapture` for the table.
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
-use tabswitcher_core::detect::{Decision, Detector, Evidence};
+use tabswitcher_core::detect::{Ctx, Detector, Evidence};
 use tabswitcher_core::layout::{KeyMap, Lang};
 
 /// Default exception lists, as on a fresh install.
@@ -20,6 +20,11 @@ impl Evidence for Defaults {
     fn is_exception(&self, word_lower: &str) -> bool {
         self.0.contains(word_lower)
     }
+}
+
+/// The eval pairs EN with RU.
+fn other(l: Lang) -> Lang {
+    if l == Lang::En { Lang::Ru } else { Lang::En }
 }
 
 /// (true switches, false switches, expected switches, rows)
@@ -51,20 +56,20 @@ impl Tally {
 
 #[test]
 fn eval() {
-    let det = Detector::embedded();
+    let det = Detector::embedded(Lang::ALL);
     let km = KeyMap::us_russian();
     let ev = Defaults::load();
     let rows: Vec<(Lang, &str, bool, &str, String)> = include_str!("data/eval.tsv")
         .lines()
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let lang = if f[0] == "en" { Lang::En } else { Lang::Ru };
+            let lang = Lang::from_code(f[0]).unwrap();
             (
                 lang,
                 f[1],
                 f[2] == "switch",
                 f[3],
-                km.convert(f[1], lang, lang.other()),
+                km.convert(f[1], lang, other(lang)),
             )
         })
         .collect();
@@ -72,8 +77,9 @@ fn eval() {
     let start = Instant::now();
     let got: Vec<bool> = rows
         .iter()
-        .map(|(lang, typed, _, _, other)| {
-            det.decide(typed, *lang, other, &ev, "") == Decision::Switch
+        .map(|(lang, typed, _, _, o)| {
+            det.decide(typed, *lang, &[(other(*lang), o)], &ev, "", Ctx::default())
+                .is_some()
         })
         .collect();
     let us = start.elapsed().as_secs_f64() * 1e6 / rows.len() as f64;
@@ -99,11 +105,14 @@ fn eval() {
 
     // Early switch: every prefix of len >= 3 of a row that must be kept is a false early switch.
     let (mut early_false, mut early_true) = (0, 0);
-    for (lang, typed, expected, _, other) in &rows {
-        let (t, o): (Vec<char>, Vec<char>) = (typed.chars().collect(), other.chars().collect());
+    for (lang, typed, expected, _, o) in &rows {
+        let (t, o): (Vec<char>, Vec<char>) = (typed.chars().collect(), o.chars().collect());
         for n in 3..t.len() {
             let (tp, op): (String, String) = (t[..n].iter().collect(), o[..n].iter().collect());
-            if det.decide_prefix(&tp, *lang, &op, &ev) {
+            if det
+                .decide_prefix(&tp, *lang, &[(other(*lang), &op)], &ev, Ctx::default())
+                .is_some()
+            {
                 if *expected {
                     early_true += 1
                 } else {

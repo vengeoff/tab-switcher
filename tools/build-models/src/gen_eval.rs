@@ -175,17 +175,18 @@ fn shuffled(range: std::ops::Range<usize>, state: &mut u64) -> Vec<usize> {
 }
 
 fn lang_of(code: &str) -> Lang {
-    if code == "en" { Lang::En } else { Lang::Ru }
+    Lang::from_code(code).unwrap_or_else(|| panic!("unknown language {code}"))
 }
 
-fn code_of(lang: Lang) -> &'static str {
-    if lang == Lang::En { "en" } else { "ru" }
+/// The eval pairs EN with RU.
+fn other(l: Lang) -> Lang {
+    if l == Lang::En { Lang::Ru } else { Lang::En }
 }
 
 pub fn run(corpus: &str, assets: &str, out: &str) {
     let km = KeyMap::us_russian();
     let dict = |l: Lang| {
-        let p = Path::new(assets).join(format!("models/{}.dict.fst", code_of(l)));
+        let p = Path::new(assets).join(format!("models/{}.dict.fst", l.code()));
         fst::Map::new(fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
     };
     let (en_dict, ru_dict) = (dict(Lang::En), dict(Lang::Ru));
@@ -201,30 +202,29 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
     };
     let mut tsv = String::new();
     let mut row = |l: Lang, typed: &str, label: &str, src: &str| {
-        writeln!(tsv, "{}\t{typed}\t{label}\t{src}", code_of(l)).unwrap();
+        writeln!(tsv, "{}\t{typed}\t{label}\t{src}", l.code()).unwrap();
     };
     let mut state = SEED;
-    for lang in &LANGS {
-        let l = lang_of(lang.code);
-        let text = fs::read_to_string(Path::new(corpus).join(format!("{}_full.txt", lang.code)))
-            .unwrap_or_else(|e| panic!("{}: {e}", lang.code));
-        let words = ranked(&text, lang);
+    for (l, _) in LANGS {
+        let text = fs::read_to_string(Path::new(corpus).join(format!("{}_full.txt", l.code())))
+            .unwrap_or_else(|e| panic!("{}: {e}", l.code()));
+        let words = ranked(&text, l);
         for (src, ranks, n) in [("dict", DICT_RANKS, DICT_N), ("held", HELD_RANKS, HELD_N)] {
             let picked = shuffled(ranks, &mut state)
                 .into_iter()
                 .map(|i| (words[i].0.as_str(), words[i].1))
                 .filter(|&(w, _)| {
                     src == "dict"
-                        || !(in_dict(l, w) || in_dict(l.other(), &km.convert(w, l, l.other())))
+                        || !(in_dict(l, w) || in_dict(other(l), &km.convert(w, l, other(l))))
                 })
                 .take(n);
             for (w, n) in picked {
-                let wrong = km.convert(w, l, l.other());
+                let wrong = km.convert(w, l, other(l));
                 row(l, w, "keep", src);
-                row(l.other(), &wrong, label(l.other(), &wrong, n), src);
+                row(other(l), &wrong, label(other(l), &wrong, n), src);
             }
         }
-        let p = Path::new(assets).join(format!("defaults/exceptions-{}.txt", lang.code));
+        let p = Path::new(assets).join(format!("defaults/exceptions-{}.txt", l.code()));
         for w in fs::read_to_string(&p)
             .unwrap()
             .lines()
@@ -236,7 +236,7 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
     for &(code, typed, want) in HAND {
         let l = lang_of(code);
         let lower = typed.to_lowercase();
-        let intended = count(l.other(), &km.convert(&lower, l, l.other())).unwrap_or(0);
+        let intended = count(other(l), &km.convert(&lower, l, other(l))).unwrap_or(0);
         assert!(
             want == "keep" || label(l, &lower, intended) == "switch",
             "{typed}: switch row breaks the label rule"

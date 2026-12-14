@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension Learned: Identifiable {
-    public var id: String { "\(lang.badge):\(word)" }
+    public var id: String { "\(langCode):\(word)" }
 }
 
 struct LearnedView: View {
@@ -20,7 +20,7 @@ struct LearnedView: View {
             if let e = model.settingsError { ErrorText(e) }
             Table(items, selection: $selection) {
                 TableColumn("Слово", value: \.word)
-                TableColumn("Язык") { Text($0.lang.badge) }.width(60)
+                TableColumn("Язык") { Text($0.langCode.uppercased()) }.width(60)
                 TableColumn("Раз") { Text("\($0.count)").monospacedDigit() }.width(60)
             }
             .onDeleteCommand(perform: forget)
@@ -54,7 +54,7 @@ struct LearnedView: View {
     private func forget() {
         error = failure {
             for item in items where selection.contains(item.id) {
-                try model.core.forgetLearned(word: item.word, lang: item.lang)
+                try model.core.forgetLearned(word: item.word, langCode: item.langCode)
             }
         }
         selection = []

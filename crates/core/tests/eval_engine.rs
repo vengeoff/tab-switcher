@@ -73,7 +73,12 @@ impl Sim {
         Sim {
             screen: String::new(),
             layout: Lang::En,
-            engine: Engine::new(KeyMap::us_russian(), Detector::embedded(), settings, user),
+            engine: Engine::new(
+                KeyMap::us_russian(),
+                Detector::embedded(Lang::ALL),
+                settings,
+                user,
+            ),
             km: KeyMap::us_russian(),
             times: Vec::new(),
         }
@@ -184,7 +189,7 @@ fn type_sentence(
             sim.layout = w.lang;
         }
         let wrong =
-            sim.layout != w.lang && sim.km.convert(&w.text, w.lang, w.lang.other()) != w.text;
+            sim.layout != w.lang && sim.km.convert(&w.text, w.lang, other(w.lang)) != w.text;
         let mut late = 0;
         for c in w.text.chars() {
             late += (sim.layout != w.lang) as usize;
@@ -240,11 +245,12 @@ fn typo(w: &str, lang: Lang, km: &KeyMap, rng: &mut u64) -> Option<String> {
 }
 
 fn lang(code: &str) -> Lang {
-    match code {
-        "en" => Lang::En,
-        "ru" => Lang::Ru,
-        _ => panic!("unknown language {code}"),
-    }
+    Lang::from_code(code).unwrap_or_else(|| panic!("unknown language {code}"))
+}
+
+/// The eval pairs EN with RU.
+fn other(l: Lang) -> Lang {
+    if l == Lang::En { Lang::Ru } else { Lang::En }
 }
 
 fn len_slice(w: &str) -> &'static str {
@@ -409,17 +415,14 @@ fn eval_engine() {
     }
     let scenarios = [
         ("start_right", run(&mut sim, &base, |l, _| l, 0.0, 1)),
-        (
-            "start_wrong",
-            run(&mut sim, &base, |l, _| l.other(), 0.0, 2),
-        ),
+        ("start_wrong", run(&mut sim, &base, |l, _| other(l), 0.0, 2)),
         ("mixed", run(&mut sim, &mixed(), |l, _| l, MANUAL_SWITCH, 3)),
         (
             "typo",
             run(
                 &mut sim,
                 &with_typos,
-                |l, rng| if chance(rng, 0.5) { l.other() } else { l },
+                |l, rng| if chance(rng, 0.5) { other(l) } else { l },
                 0.0,
                 4,
             ),

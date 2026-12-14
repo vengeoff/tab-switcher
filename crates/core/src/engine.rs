@@ -1,5 +1,5 @@
-use crate::detect::{Decision, Detector, Evidence, clean};
-use crate::layout::{KeyMap, Lang};
+use crate::detect::{Ctx, Detector, Evidence, clean};
+use crate::layout::{KeyMap, Lang, MAX_LANGS};
 use crate::settings::Settings;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,10 +52,23 @@ fn whitespace(keycode: u16) -> Option<char> {
     }
 }
 
-/// A word on screen: `typed` in layout `lang`; `other` is the same keys in the other layout.
+/// A key as pressed: (keycode, shift, caps lock).
+type Key = (u16, bool, bool);
+
+/// Char a key types in `lang`; on macOS letters are uppercase with Shift or Caps Lock.
+fn key_char(km: &KeyMap, lang: Lang, (code, shift, caps): Key) -> Option<char> {
+    let c = km.char_for(lang, code, shift)?;
+    if caps && !shift && c.is_alphabetic() {
+        km.char_for(lang, code, true)
+    } else {
+        Some(c)
+    }
+}
+
+/// A word on screen: its `keys`, shown as `typed` in layout `lang`.
 struct Word {
+    keys: Vec<Key>,
     typed: String,
-    other: String,
     lang: Lang,
     /// Already switched (auto or by hand): no further auto switch for this word.
     switched: bool,
@@ -64,8 +77,8 @@ struct Word {
 impl Word {
     fn new() -> Word {
         Word {
+            keys: Vec::new(),
             typed: String::new(),
-            other: String::new(),
             lang: Lang::En,
             switched: false,
         }
@@ -77,8 +90,8 @@ impl Word {
 
     /// Empties the word, keeping its buffers.
     fn clear(&mut self) {
+        self.keys.clear();
         self.typed.clear();
-        self.other.clear();
         self.switched = false;
     }
 
@@ -86,11 +99,46 @@ impl Word {
         self.typed.chars().count()
     }
 
-    /// The word is now shown in the other layout.
-    fn flip(&mut self) {
-        std::mem::swap(&mut self.typed, &mut self.other);
-        self.lang = self.lang.other();
+    /// The same keys in layout `to`; a key `to` does not map keeps its char.
+    fn reading(&self, km: &KeyMap, to: Lang, out: &mut String) {
+        out.clear();
+        out.extend(
+            self.keys
+                .iter()
+                .zip(self.typed.chars())
+                .map(|(&k, c)| key_char(km, to, k).unwrap_or(c)),
+        );
     }
+
+    /// The word is now shown in layout `to`.
+    fn flip(&mut self, km: &KeyMap, to: Lang) {
+        let mut s = String::with_capacity(self.typed.len());
+        self.reading(km, to, &mut s);
+        self.typed = s;
+        self.lang = to;
+    }
+}
+
+/// Fills `readings` (one per active layout) with `w` read in every layout but its own.
+fn fill(km: &KeyMap, w: &Word, readings: &mut [(Lang, String)]) {
+    for (l, s) in readings.iter_mut() {
+        if *l == w.lang {
+            s.clear();
+        } else {
+            w.reading(km, *l, s);
+        }
+    }
+}
+
+/// The filled `readings` of `w` as `Detector` candidates, on the stack: `&c[..n]`.
+fn cands<'a>(w: &Word, readings: &'a [(Lang, String)]) -> ([(Lang, &'a str); MAX_LANGS], usize) {
+    let mut c = [(Lang::En, ""); MAX_LANGS];
+    let mut n = 0;
+    for (l, s) in readings.iter().filter(|r| r.0 != w.lang) {
+        c[n] = (*l, s.as_str());
+        n += 1;
+    }
+    (c, n)
 }
 
 /// Lowercase form for learning (outer punctuation stripped); None unless it is a letters-only word.
@@ -124,8 +172,12 @@ pub struct Engine {
     /// Right after an auto switch, until the next key: the layout the word was typed in and,
     /// for a boundary switch, the boundary char in that layout.
     undo: Option<(Lang, Option<char>)>,
+    /// Right after on_convert_last, until the next key: pressing it again cycles the layouts.
+    cycle: bool,
     /// Last completed word (learn form, lang, app); accepted at the next word boundary or reset.
     pending: Option<(String, Lang, String)>,
+    /// Scratch buffers, one per active layout: the word read in that layout.
+    readings: Vec<(Lang, String)>,
 }
 
 /// The event tap runs on its own thread.
@@ -141,6 +193,7 @@ impl Engine {
         settings: Settings,
         user: Box<dyn UserState>,
     ) -> Engine {
+        let readings = keymap.langs().iter().map(|&l| (l, String::new())).collect();
         Engine {
             keymap,
             detector,
@@ -150,7 +203,9 @@ impl Engine {
             prev: Word::new(),
             tail: String::new(),
             undo: None,
+            cycle: false,
             pending: None,
+            readings,
         }
     }
 
@@ -174,13 +229,14 @@ impl Engine {
             return Action::None;
         }
         self.undo = None;
+        self.cycle = false;
         if k.cmd || k.ctrl || k.opt || RESET_KEYS.contains(&k.keycode) {
             self.on_reset();
             return Action::None;
         }
         if k.keycode == BACKSPACE {
             if self.cur.typed.pop().is_some() {
-                self.cur.other.pop();
+                self.cur.keys.pop();
             } else {
                 self.prev.clear();
             }
@@ -190,24 +246,28 @@ impl Engine {
         if !self.cur.is_empty() && layout != self.cur.lang {
             self.on_reset();
         }
-        let (here, there) = match whitespace(k.keycode) {
-            Some(c) => (c, c),
-            None => match self.key_char(layout, k) {
-                Some(c) => (c, self.key_char(layout.other(), k).unwrap_or(c)),
+        let key = (k.keycode, k.shift, k.caps);
+        let (here, letter) = match whitespace(k.keycode) {
+            Some(c) => (c, false),
+            None => match key_char(&self.keymap, layout, key) {
+                // A letter in any layout belongs to the word.
+                Some(c) => (
+                    c,
+                    self.keymap
+                        .langs()
+                        .iter()
+                        .any(|&l| key_char(&self.keymap, l, key).is_some_and(char::is_alphabetic)),
+                ),
                 None => {
                     self.on_reset();
                     return Action::None;
                 }
             },
         };
-        if here.is_alphabetic()
-            || there.is_alphabetic()
-            || here.is_numeric()
-            || (!self.cur.is_empty() && matches!(here, '\'' | '-'))
-        {
-            self.push(here, there, layout)
+        if letter || here.is_numeric() || (!self.cur.is_empty() && matches!(here, '\'' | '-')) {
+            self.push(here, key, layout)
         } else {
-            self.boundary(here, there, app)
+            self.boundary(here, key, app)
         }
     }
 
@@ -219,14 +279,19 @@ impl Engine {
         self.cur.clear();
         self.prev.clear();
         self.undo = None;
+        self.cycle = false;
     }
 
+    /// Converts the current word (or the previous one with its tail): right after an auto
+    /// switch back to the layout it was typed in, else to the best other reading; pressed
+    /// again right after, to the next layout in turn.
     pub fn on_convert_last(&mut self, layout: Lang) -> Action {
         if !self.settings.enabled {
             return Action::None;
         }
         // An auto switch the user already reverted by hand is not undone again.
         let undo = self.undo.take().filter(|&(lang, _)| layout != lang);
+        let cycle = std::mem::take(&mut self.cycle);
         // Undo targets the same word: cur after an early switch, prev after a boundary switch.
         // An undone early switch leaves the word in cur; once finished it is reported to
         // `accepted()` like any kept word (the user kept it in the original layout).
@@ -237,8 +302,24 @@ impl Engine {
         } else {
             return Action::None;
         };
+        let langs = self.keymap.langs();
+        let to = match undo {
+            Some((l, _)) => l,
+            None if cycle => {
+                let i = langs.iter().position(|&l| l == w.lang).unwrap_or(0);
+                langs[(i + 1) % langs.len()]
+            }
+            None => {
+                fill(&self.keymap, w, &mut self.readings);
+                let (c, n) = cands(w, &self.readings);
+                match self.detector.best_reading(&c[..n]) {
+                    Some(l) => l,
+                    None => return Action::None,
+                }
+            }
+        };
         let delete = w.len() + tail.as_ref().map_or(0, |t| t.chars().count());
-        w.flip();
+        w.flip(&self.keymap, to);
         w.switched = true;
         if let (Some(t), Some((_, Some(b)))) = (tail.as_mut(), undo) {
             t.clear();
@@ -256,21 +337,12 @@ impl Engine {
             insert.push_str(t);
             self.pending = None;
         }
+        self.cycle = true;
         Action::Replace {
             delete,
             insert,
             switch_to: Some(w.lang),
             repost: false,
-        }
-    }
-
-    /// Char a key types in `lang`; on macOS letters are uppercase with Shift or Caps Lock.
-    fn key_char(&self, lang: Lang, k: KeyInput) -> Option<char> {
-        let c = self.keymap.char_for(lang, k.keycode, k.shift)?;
-        if c.is_alphabetic() {
-            self.keymap.char_for(lang, k.keycode, k.shift || k.caps)
-        } else {
-            Some(c)
         }
     }
 
@@ -284,29 +356,32 @@ impl Engine {
         }
     }
 
-    fn push(&mut self, here: char, there: char, layout: Lang) -> Action {
+    fn push(&mut self, here: char, key: Key, layout: Lang) -> Action {
         if self.cur.is_empty() {
             self.cur.clear();
             self.cur.lang = layout;
         }
+        self.cur.keys.push(key);
         self.cur.typed.push(here);
-        self.cur.other.push(there);
         let s = &self.settings;
-        let early = s.auto_switch
-            && s.early_switch
-            && !self.cur.switched
-            && self.cur.len() > 3
-            && self.detector.decide_prefix(
+        let early = if s.auto_switch && s.early_switch && !self.cur.switched && self.cur.len() > 3 {
+            fill(&self.keymap, &self.cur, &mut self.readings);
+            let (c, n) = cands(&self.cur, &self.readings);
+            self.detector.decide_prefix(
                 &self.cur.typed,
                 self.cur.lang,
-                &self.cur.other,
+                &c[..n],
                 &*self.user,
-            );
-        if !early {
+                Ctx::default(),
+            )
+        } else {
+            None
+        };
+        let Some(to) = early else {
             return Action::None;
-        }
+        };
         self.undo = Some((self.cur.lang, None));
-        self.cur.flip();
+        self.cur.flip(&self.keymap, to);
         self.cur.switched = true;
         // The triggering key is re-posted, so it is not part of the insert.
         let mut insert = self.cur.typed.clone();
@@ -314,12 +389,12 @@ impl Engine {
         Action::Replace {
             delete: self.cur.len() - 1,
             insert,
-            switch_to: Some(self.cur.lang),
+            switch_to: Some(to),
             repost: true,
         }
     }
 
-    fn boundary(&mut self, here: char, there: char, app: &str) -> Action {
+    fn boundary(&mut self, here: char, key: Key, app: &str) -> Action {
         // Tab and Return may have moved focus or sent the text: never convert or undo across them.
         let line_break = matches!(here, '\t' | '\n');
         if self.cur.is_empty() {
@@ -336,6 +411,7 @@ impl Engine {
         self.cur.clear();
         self.tail.clear();
         let w = &mut self.prev;
+        fill(&self.keymap, w, &mut self.readings);
         let delete = w.len();
         let replace = |insert, switch_to| Action::Replace {
             delete,
@@ -343,23 +419,37 @@ impl Engine {
             switch_to,
             repost: true,
         };
-        let ar = self.user.autoreplace(&w.typed);
-        if let Some(r) = ar.or_else(|| self.user.autoreplace(&w.other)) {
+        let ar = self.user.autoreplace(&w.typed).or_else(|| {
+            self.readings
+                .iter()
+                .filter(|r| r.0 != w.lang)
+                .find_map(|r| self.user.autoreplace(&r.1))
+        });
+        if let Some(r) = ar {
             w.clear();
             return replace(r, None);
         }
-        let (tail, action) = if self.settings.auto_switch
-            && !w.switched
-            && self
-                .detector
-                .decide(&w.typed, w.lang, &w.other, &*self.user, app)
-                == Decision::Switch
-        {
+        let to = if self.settings.auto_switch && !w.switched {
+            let (c, n) = cands(w, &self.readings);
+            self.detector
+                .decide(&w.typed, w.lang, &c[..n], &*self.user, app, Ctx::default())
+        } else {
+            None
+        };
+        let (tail, action) = if let Some(to) = to {
             self.undo = Some((w.lang, Some(here)));
-            w.flip();
-            (there, replace(w.typed.clone(), Some(w.lang)))
+            w.flip(&self.keymap, to);
+            let there = whitespace(key.0)
+                .or_else(|| key_char(&self.keymap, to, key))
+                .unwrap_or(here);
+            (there, replace(w.typed.clone(), Some(to)))
         } else if let Some(f) = two_capitals(&w.typed).filter(|_| self.settings.fix_two_capitals) {
-            w.other = self.keymap.convert(&f, w.lang, w.lang.other());
+            // The keys that type the fixed case, so a later convert keeps it.
+            for (k, c) in w.keys.iter_mut().zip(f.chars()) {
+                if let Some((code, shift)) = self.keymap.key_for(w.lang, c) {
+                    *k = (code, shift, false);
+                }
+            }
             w.typed.clone_from(&f);
             (here, replace(f, None))
         } else {
@@ -444,7 +534,7 @@ mod tests {
             let log = stub.log.clone();
             let e = Engine::new(
                 KeyMap::us_russian(),
-                Detector::embedded(),
+                Detector::embedded(Lang::ALL),
                 s,
                 Box::new(stub),
             );
@@ -878,5 +968,33 @@ mod tests {
         let mut want = none(8);
         want[6] = rep(6, "привет", Some(Ru), true);
         assert_eq!(s.typ("ghbdtn& ", En), want);
+    }
+
+    #[test]
+    fn three_layouts_tie_keeps_then_convert_cycles() {
+        let km = KeyMap::en_ru_xx();
+        let settings = Settings {
+            early_switch: false,
+            ..Settings::default()
+        };
+        let det = Detector::embedded(&[En, Ru, Xx]);
+        let mut e = Engine::new(KeyMap::en_ru_xx(), det, settings, Box::new(Stub::default()));
+        for c in "ghbdtn ".chars() {
+            let (keycode, shift) = if c == ' ' {
+                (49, false)
+            } else {
+                km.key_for(En, c).unwrap()
+            };
+            let k = KeyInput {
+                keycode,
+                shift,
+                ..KeyInput::default()
+            };
+            // RU and its copy read `привет` alike: no auto switch.
+            assert_eq!(e.on_key(k, En, APP), Action::None);
+        }
+        assert_eq!(e.on_convert_last(En), rep(7, "привет ", Some(Ru), false));
+        assert_eq!(e.on_convert_last(Ru), rep(7, "привет ", Some(Xx), false));
+        assert_eq!(e.on_convert_last(Xx), rep(7, "ghbdtn ", Some(En), false));
     }
 }

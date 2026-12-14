@@ -4,7 +4,7 @@ import SwiftUI
 /// A small non-activating panel under the menu bar that shows the corrected word for 0.8 s.
 @MainActor
 final class HUD {
-    private let host = NSHostingView(rootView: HUDView(word: "", lang: .en))
+    private let host = NSHostingView(rootView: HUDView(word: "", lang: "en"))
     private lazy var panel: NSPanel = {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
@@ -19,7 +19,7 @@ final class HUD {
     }()
     private var hideTask: Task<Void, Never>?
 
-    func show(word: String, lang: FfiLang) {
+    func show(word: String, lang: String) {
         host.rootView = HUDView(word: word, lang: lang)
         let size = host.fittingSize
         let mouse = NSEvent.mouseLocation
@@ -54,7 +54,7 @@ final class HUD {
 
 private struct HUDView: View {
     let word: String
-    let lang: FfiLang
+    let lang: String
 
     var body: some View {
         HStack(spacing: 8) {

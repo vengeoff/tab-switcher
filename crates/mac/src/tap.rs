@@ -294,11 +294,11 @@ fn key_down(
 }
 
 /// Right after an automatic switch the system may still type in the old layout: a key that
-/// types a letter (in either layout) is retyped as its char in the cached `layout`.
+/// types a letter (in any active layout) is retyped as its char in the cached `layout`.
 fn retype(k: &KeyInput, layout: Lang, km: &KeyMap) -> bool {
     !(k.cmd || k.ctrl || k.opt)
         && km.char_for(layout, k.keycode, k.shift).is_some()
-        && [layout, layout.other()].into_iter().any(|l| {
+        && km.langs().iter().any(|&l| {
             km.char_for(l, k.keycode, k.shift)
                 .is_some_and(char::is_alphabetic)
         })
@@ -362,7 +362,8 @@ fn perform(
     else {
         return CallbackResult::Keep;
     };
-    let layout = switch_to.or(inner.layout()).unwrap_or(Lang::En);
+    let before = inner.layout();
+    let layout = switch_to.or(before).unwrap_or(Lang::En);
     if let Some(l) = switch_to {
         inner.switch_layout(l);
     }
@@ -377,7 +378,12 @@ fn perform(
     let steps = inject::plan(delete, &insert, trigger, layout, &inner.keymap);
     inject::post(&steps, Some(proxy), original, inner.delay_us.load(Relaxed));
     if let Some(l) = switch_to {
-        let from = inner.keymap.convert(&insert, l, l.other());
+        // The text replaced was typed in the layout before the switch.
+        let from_lang = before
+            .filter(|&b| b != l)
+            .or_else(|| inner.keymap.langs().iter().copied().find(|&x| x != l))
+            .unwrap_or(l);
+        let from = inner.keymap.convert(&insert, l, from_lang);
         inner.emit(Event::Switched {
             from,
             to: insert,

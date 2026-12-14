@@ -19,7 +19,8 @@ use tabswitcher_core::settings::Settings;
 use tabswitcher_core::store::{Data, Store};
 
 const SAVE_EVERY: Duration = Duration::from_secs(30);
-const NO_LAYOUT: u8 = 2;
+/// `layout` / `switch_target` value for none; any other value is `Lang as u8`.
+const NO_LAYOUT: u8 = u8::MAX;
 
 unsafe extern "C" {
     fn pthread_main_np() -> i32;
@@ -45,7 +46,7 @@ pub enum Event {
         to: String,
         lang: Lang,
     },
-    /// The current input source became EN or RU.
+    /// The current input source became one of the active layouts.
     Layout(Lang),
     Paused(bool),
 }
@@ -144,7 +145,7 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
-    /// Cached current layout; None when the input source is neither EN nor RU.
+    /// Cached current layout; None when the input source is none of the active layouts.
     pub fn layout(&self) -> Option<Lang> {
         decode(self.layout.load(Relaxed))
     }
@@ -199,7 +200,9 @@ impl Inner {
         extern "C" fn run(ctx: *mut c_void) {
             // SAFETY: ctx is the Box leaked below, reclaimed exactly once.
             let (inner, l) = *unsafe { Box::from_raw(ctx as *mut (Arc<Inner>, Lang)) };
-            inner.sources.get(l).select();
+            if let Some(s) = inner.sources.get(l) {
+                s.select();
+            }
             inner.refresh_layout();
         }
         self.switch_target.store(l as u8, Relaxed);
@@ -266,11 +269,7 @@ impl Inner {
 }
 
 fn decode(code: u8) -> Option<Lang> {
-    match code {
-        0 => Some(Lang::En),
-        1 => Some(Lang::Ru),
-        _ => None,
-    }
+    Lang::ALL.get(code as usize).copied()
 }
 
 /// True when no switch is pending or the system reached its `target`: `refresh_layout` may
@@ -293,7 +292,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// Loads user data from `store_dir`, builds the key map from the enabled EN/RU layouts and
+    /// Loads user data from `store_dir`, builds the key map from the enabled layouts and
     /// starts the event tap on its own thread. Call it on the main thread (it uses TIS, which
     /// must stay on one thread), and keep the main run loop running: layout switches and
     /// layout-change notifications are handled there. Off the main thread it returns
@@ -313,7 +312,7 @@ impl Service {
         let s = data.settings;
         let engine = Engine::new(
             km_engine,
-            Detector::embedded(),
+            Detector::embedded(keymap.langs()),
             s.clone(),
             Box::new(SharedUser(user.clone())),
         );
@@ -323,8 +322,8 @@ impl Service {
             settings: Mutex::new(s),
             engine: Mutex::new(engine),
             user,
+            detector: Detector::embedded(keymap.langs()),
             keymap,
-            detector: Detector::embedded(),
             sources,
             layout: AtomicU8::new(NO_LAYOUT),
             switch_target: AtomicU8::new(NO_LAYOUT),
@@ -355,7 +354,7 @@ impl Service {
         })
     }
 
-    /// The current input source, if it is EN or RU.
+    /// The current input source, if it is one of the active layouts.
     pub fn layout(&self) -> Option<Lang> {
         self.inner.layout()
     }
@@ -439,7 +438,7 @@ mod tests {
         assert!(settled(None, Some(En)));
         assert!(settled(None, None));
         assert!(settled(Some(Ru), Some(Ru)));
-        // Stale refresh before the select ran, or a layout that is neither EN nor RU.
+        // Stale refresh before the select ran, or a layout outside the active set.
         assert!(!settled(Some(Ru), Some(En)));
         assert!(!settled(Some(Ru), None));
         for l in [En, Ru] {
@@ -479,17 +478,26 @@ mod bench {
         let km = KeyMap::us_russian();
         let engine = Mutex::new(Engine::new(
             KeyMap::us_russian(),
-            Detector::embedded(),
+            Detector::embedded(Lang::ALL),
             data.settings.clone(),
             Box::new(SharedUser(user)),
         ));
         let mut ns: Vec<u64> = Vec::new();
         let (mut layout, mut replaces) = (Lang::En, 0);
-        for round in 0..6 {
+        // Rounds 0-5 warm up untimed: the embedded models are paged in on first use (one-time
+        // page faults, not callback logic). Rounds 6-11 are measured.
+        for round in 0..12 {
+            if round == 6 {
+                (ns, replaces) = (Vec::new(), 0);
+            }
             for (words, lang) in [(RU, Lang::Ru), (EN, Lang::En)] {
                 for w in words.split(' ') {
-                    // Rounds 0-2: right layout; 3-5: the other one (the engine must switch).
-                    layout = if round < 3 { lang } else { lang.other() };
+                    // Rounds 0-2 (6-8): right layout; 3-5 (9-11): the other one (the engine must switch).
+                    layout = match (round % 6 < 3, lang) {
+                        (true, _) => lang,
+                        (false, Lang::En) => Lang::Ru,
+                        (false, _) => Lang::En,
+                    };
                     for c in w.chars().chain([' ']) {
                         let (keycode, shift) = if c == ' ' {
                             (49, false)

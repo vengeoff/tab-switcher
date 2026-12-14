@@ -306,7 +306,7 @@ fn engine_stops_switching_after_two_undos() {
     let km = KeyMap::us_russian();
     let mut e = Engine::new(
         KeyMap::us_russian(),
-        Detector::embedded(),
+        Detector::embedded(Lang::ALL),
         Settings {
             early_switch: false,
             ..Settings::default()

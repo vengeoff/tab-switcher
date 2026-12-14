@@ -165,34 +165,23 @@ pub fn write_pairs(pairs: &[(String, String)]) -> String {
     )
 }
 
-fn lang_str(l: Lang) -> &'static str {
-    match l {
-        Lang::En => "en",
-        Lang::Ru => "ru",
-    }
-}
-
 pub fn read_learned(text: &str) -> (Vec<(String, Lang, u32)>, Report) {
     let mut report = Report::default();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (line, f) in csv_rows(text, &["word", "lang", "count"], None, &mut report) {
         let parsed = match f.as_slice() {
-            [w, l, c] if normalize_word(w).is_ok() => {
-                let lang = match l.to_ascii_lowercase().as_str() {
-                    "en" => Some(Lang::En),
-                    "ru" => Some(Lang::Ru),
-                    _ => None,
-                };
-                lang.zip(c.parse::<u32>().ok())
-                    .map(|(l, c)| (w.to_lowercase(), l, c))
-            }
+            [w, l, c] if normalize_word(w).is_ok() => Lang::from_code(&l.to_ascii_lowercase())
+                .zip(c.parse::<u32>().ok())
+                .map(|(l, c)| (w.to_lowercase(), l, c)),
             _ => None,
         };
         match parsed {
-            None => report
-                .errors
-                .push((line, "expected word,en|ru,count".into())),
+            None => {
+                let codes: Vec<&str> = Lang::ALL.iter().map(|l| l.code()).collect();
+                let msg = format!("expected word,{},count", codes.join("|"));
+                report.errors.push((line, msg))
+            }
             Some(row) if seen.insert((row.0.clone(), row.1)) => out.push(row),
             Some(_) => report.duplicates += 1,
         }
@@ -203,7 +192,7 @@ pub fn read_learned(text: &str) -> (Vec<(String, Lang, u32)>, Report) {
 pub fn write_learned(rows: &[(String, Lang, u32)]) -> String {
     let mut r: Vec<_> = rows
         .iter()
-        .map(|(w, l, c)| (w.clone(), lang_str(*l), *c))
+        .map(|(w, l, c)| (w.clone(), l.code(), *c))
         .collect();
     r.sort();
     write_csv(

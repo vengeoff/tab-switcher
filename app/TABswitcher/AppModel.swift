@@ -5,11 +5,8 @@ struct Switch: Identifiable {
     let id = UUID()
     let from: String
     let to: String
-    let lang: FfiLang
-}
-
-extension FfiLang {
-    var badge: String { self == .en ? "EN" : "RU" }
+    /// ISO 639-1, e.g. "en".
+    let lang: String
 }
 
 /// Owns the Rust core. All core calls happen on the main actor.
@@ -18,7 +15,8 @@ final class AppModel {
     let core = Core()
     private(set) var settings: FfiSettings
     private(set) var running = false
-    private(set) var layout: FfiLang?
+    /// ISO 639-1 of the current layout.
+    private(set) var layout: String?
     /// Last switches, memory only.
     private(set) var recent: [Switch] = []
     private(set) var accessibility = false
@@ -96,7 +94,7 @@ final class AppModel {
         Binding(get: { self.settings[keyPath: key] }, set: { v in self.update { $0[keyPath: key] = v } })
     }
 
-    fileprivate func didSwitch(from: String, to: String, lang: FfiLang) {
+    fileprivate func didSwitch(from: String, to: String, lang: String) {
         recent.insert(Switch(from: from, to: to, lang: lang), at: 0)
         if recent.count > 5 { recent.removeLast() }
         layout = lang
@@ -104,7 +102,7 @@ final class AppModel {
         if settings.sound { NSSound(named: "Tink")?.play() }
     }
 
-    fileprivate func didChangeLayout(_ lang: FfiLang) { layout = lang }
+    fileprivate func didChangeLayout(_ lang: String) { layout = lang }
 
     /// The pause hotkey changed `enabled` inside the core.
     fileprivate func didPause() { settings = core.settings() }
@@ -140,14 +138,14 @@ private final class Listener: CoreListener, @unchecked Sendable {
 
     init(_ model: AppModel) { self.model = model }
 
-    func onSwitch(from: String, to: String, lang: FfiLang) {
+    func onSwitch(from: String, to: String, langCode: String) {
         let m = model
-        Task { @MainActor in m?.didSwitch(from: from, to: to, lang: lang) }
+        Task { @MainActor in m?.didSwitch(from: from, to: to, lang: langCode) }
     }
 
-    func onLayout(lang: FfiLang) {
+    func onLayout(langCode: String) {
         let m = model
-        Task { @MainActor in m?.didChangeLayout(lang) }
+        Task { @MainActor in m?.didChangeLayout(langCode) }
     }
 
     func onPaused(paused: Bool) {

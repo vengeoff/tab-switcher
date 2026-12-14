@@ -17,11 +17,11 @@ const MAX_CHARS: usize = 24;
 pub struct UserData {
     exceptions: BTreeSet<String>,
     autoreplace: HashMap<String, String>,
-    /// Per language, indexed by `ix`: lookups by `&str` without allocating.
-    learned: [HashMap<String, u32>; 2],
-    pending: [HashMap<String, u32>; 2],
-    /// (en count, ru count)
-    app_prior: HashMap<String, (u32, u32)>,
+    /// Per language, indexed by `Lang as usize`: lookups by `&str` without allocating.
+    learned: Vec<HashMap<String, u32>>,
+    pending: Vec<HashMap<String, u32>>,
+    /// Accepted words per language (indexed by `Lang as usize`).
+    app_prior: HashMap<String, Vec<u32>>,
     learning: bool,
     dirty: bool,
     dict: Detector,
@@ -29,15 +29,15 @@ pub struct UserData {
 
 /// Privacy filter for anything persisted: bounded length, letters of `lang` only.
 fn storable(w: &str, lang: Lang) -> bool {
-    (MIN_CHARS..=MAX_CHARS).contains(&w.chars().count())
-        && w.chars().all(|c| match lang {
-            Lang::En => c.is_ascii_lowercase(),
-            Lang::Ru => ('а'..='я').contains(&c) || c == 'ё',
-        })
+    (MIN_CHARS..=MAX_CHARS).contains(&w.chars().count()) && w.chars().all(|c| lang.is_letter(c))
 }
 
 fn ix(l: Lang) -> usize {
     l as usize
+}
+
+fn per_lang() -> Vec<HashMap<String, u32>> {
+    vec![HashMap::new(); Lang::ALL.len()]
 }
 
 /// Valid rows of one list, ready for `UserData::apply`.
@@ -99,16 +99,20 @@ impl UserData {
                 .filter_map(|w| io::normalize_word(w).ok())
                 .collect(),
             autoreplace: d.autoreplace.iter().cloned().collect(),
-            learned: Default::default(),
-            pending: Default::default(),
+            learned: per_lang(),
+            pending: per_lang(),
             app_prior: d
                 .app_prior
                 .iter()
-                .map(|(a, e, r)| (a.clone(), (*e, *r)))
+                .map(|(a, e, r)| {
+                    let mut v = vec![0; Lang::ALL.len()];
+                    (v[ix(Lang::En)], v[ix(Lang::Ru)]) = (*e, *r);
+                    (a.clone(), v)
+                })
                 .collect(),
             learning: d.settings.learning,
             dirty: false,
-            dict: Detector::embedded(),
+            dict: Detector::embedded(Lang::ALL),
         };
         for (w, l, c) in &d.learned {
             let w = w.to_lowercase();
@@ -129,10 +133,11 @@ impl UserData {
         d.exceptions = self.exceptions();
         d.autoreplace = self.autoreplace_pairs();
         d.learned = self.learned_rows();
+        // shortcut: app_prior.csv keeps the v1 columns `app,en,ru`; Task 21 stores every language.
         let mut ap: Vec<_> = self
             .app_prior
             .iter()
-            .map(|(a, (e, r))| (a.clone(), *e, *r))
+            .map(|(a, v)| (a.clone(), v[ix(Lang::En)], v[ix(Lang::Ru)]))
             .collect();
         ap.sort();
         d.app_prior = ap;
@@ -204,15 +209,15 @@ impl UserData {
 
     /// Sorted by (word, lang).
     pub fn learned_rows(&self) -> Vec<(String, Lang, u32)> {
-        let mut v: Vec<_> = [Lang::En, Lang::Ru]
-            .into_iter()
-            .flat_map(|l| {
+        let mut v: Vec<_> = Lang::ALL
+            .iter()
+            .flat_map(|&l| {
                 self.learned[ix(l)]
                     .iter()
                     .map(move |(w, c)| (w.clone(), l, *c))
             })
             .collect();
-        v.sort_by(|a, b| (&a.0, ix(a.1)).cmp(&(&b.0, ix(b.1))));
+        v.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
         v
     }
 
@@ -302,13 +307,10 @@ impl UserData {
         }
         if !self.learned[ix(lang)].contains_key(word) && self.learned_len() >= LEARNED_CAP {
             // Rare, so a linear scan is fine: lowest count, ties -> lexicographically largest key.
-            let evict = [Lang::En, Lang::Ru]
-                .into_iter()
-                .flat_map(|l| self.learned[ix(l)].iter().map(move |(w, c)| (w, l, *c)))
-                .min_by(|a, b| {
-                    a.2.cmp(&b.2)
-                        .then_with(|| (b.0, ix(b.1)).cmp(&(a.0, ix(a.1))))
-                })
+            let evict = Lang::ALL
+                .iter()
+                .flat_map(|&l| self.learned[ix(l)].iter().map(move |(w, c)| (w, l, *c)))
+                .min_by(|a, b| a.2.cmp(&b.2).then_with(|| (b.0, b.1).cmp(&(a.0, a.1))))
                 .map(|(w, l, _)| (w.clone(), l));
             if let Some((w, l)) = evict {
                 self.learned[ix(l)].remove(&w);
@@ -334,13 +336,15 @@ impl Evidence for UserData {
         self.learned[ix(lang)].get(w).copied().unwrap_or(0)
     }
 
+    /// (c_lang + 1) / (total + n_active), Laplace smoothing over the active languages.
     fn app_prior(&self, app: &str, lang: Lang) -> f32 {
-        let (en, ru) = self.app_prior.get(app).copied().unwrap_or((0, 0));
-        let n = match lang {
-            Lang::En => en,
-            Lang::Ru => ru,
-        };
-        (n as u64 + 1) as f32 / (en as u64 + ru as u64 + 2) as f32
+        // shortcut: every shipped language counts as active; pass KeyMap::langs().len() once
+        // Lang::ALL holds more languages than a user enables.
+        let n_active = Lang::ALL.len() as u64;
+        let v = self.app_prior.get(app);
+        let c = v.map_or(0, |v| v[ix(lang)] as u64);
+        let total: u64 = v.map_or(0, |v| v.iter().map(|&c| c as u64).sum());
+        (c + 1) as f32 / (total + n_active) as f32
     }
 
     fn is_exception_prefix(&self, p: &str) -> bool {
@@ -365,13 +369,10 @@ impl LearnSink for UserData {
             return;
         }
         if !self.app_prior.contains_key(app) {
-            self.app_prior.insert(app.to_string(), (0, 0));
+            self.app_prior
+                .insert(app.to_string(), vec![0; Lang::ALL.len()]);
         }
-        let e = self.app_prior.get_mut(app).expect("just inserted");
-        let slot = match lang {
-            Lang::En => &mut e.0,
-            Lang::Ru => &mut e.1,
-        };
+        let slot = &mut self.app_prior.get_mut(app).expect("just inserted")[ix(lang)];
         *slot = slot.saturating_add(1);
         self.dirty = true;
         let w = w.to_lowercase();

@@ -21,7 +21,7 @@ pub enum CoreError {
     NotRunning,
     /// `start()` must be called on the main thread.
     NotMainThread,
-    /// A required EN/RU keyboard layout is missing; `name` is a human-readable message.
+    /// Fewer than two supported languages have a keyboard layout; `name` is a human-readable message.
     MissingLayout {
         name: String,
     },
@@ -66,30 +66,6 @@ impl From<std::io::Error> for CoreError {
     fn from(e: std::io::Error) -> CoreError {
         CoreError::Io {
             message: e.to_string(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiLang {
-    En,
-    Ru,
-}
-
-impl From<Lang> for FfiLang {
-    fn from(l: Lang) -> FfiLang {
-        match l {
-            Lang::En => FfiLang::En,
-            Lang::Ru => FfiLang::Ru,
-        }
-    }
-}
-
-impl From<FfiLang> for Lang {
-    fn from(l: FfiLang) -> Lang {
-        match l {
-            FfiLang::En => Lang::En,
-            FfiLang::Ru => Lang::Ru,
         }
     }
 }
@@ -197,7 +173,8 @@ pub struct Pair {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Learned {
     pub word: String,
-    pub lang: FfiLang,
+    /// ISO 639-1, e.g. `"en"`.
+    pub lang_code: String,
     pub count: u32,
 }
 
@@ -239,15 +216,16 @@ impl From<io::Report> for ImportReport {
 /// `stop`, list reads) from inside a callback: do it from the hopped-to main-actor task.
 #[uniffi::export(with_foreign)]
 pub trait CoreListener: Send + Sync {
-    fn on_switch(&self, from: String, to: String, lang: FfiLang);
-    fn on_layout(&self, lang: FfiLang);
+    /// `lang_code`: ISO 639-1 of the layout now active, e.g. `"en"`.
+    fn on_switch(&self, from: String, to: String, lang_code: String);
+    fn on_layout(&self, lang_code: String);
     fn on_paused(&self, paused: bool);
 }
 
 fn install(s: &Service, l: Arc<dyn CoreListener>) {
     s.set_listener(Box::new(move |e| match e {
-        Event::Switched { from, to, lang } => l.on_switch(from, to, lang.into()),
-        Event::Layout(lang) => l.on_layout(lang.into()),
+        Event::Switched { from, to, lang } => l.on_switch(from, to, lang.code().into()),
+        Event::Layout(lang) => l.on_layout(lang.code().into()),
         Event::Paused(p) => l.on_paused(p),
     }));
 }
@@ -375,12 +353,12 @@ impl Core {
         lock(&self.service).is_some()
     }
 
-    /// The current input source, if it is EN or RU. None while stopped.
-    pub fn layout(&self) -> Option<FfiLang> {
+    /// ISO 639-1 of the current input source, if it is an active layout. None while stopped.
+    pub fn layout(&self) -> Option<String> {
         lock(&self.service)
             .as_ref()
             .and_then(|s| s.layout())
-            .map(Into::into)
+            .map(|l| l.code().into())
     }
 
     /// Notes about skipped rows, quarantined files or failed writes from the loads so far, for the UI.
@@ -479,16 +457,19 @@ impl Core {
                 .into_iter()
                 .map(|(word, l, count)| Learned {
                     word,
-                    lang: l.into(),
+                    lang_code: l.code().into(),
                     count,
                 })
                 .collect()
         })
     }
 
-    pub fn forget_learned(&self, word: String, lang: FfiLang) -> Result<(), CoreError> {
+    pub fn forget_learned(&self, word: String, lang_code: String) -> Result<(), CoreError> {
+        let lang = Lang::from_code(&lang_code).ok_or_else(|| CoreError::Invalid {
+            message: format!("unknown language {lang_code:?}"),
+        })?;
         self.edit(|u| {
-            u.forget_learned(&word, lang.into());
+            u.forget_learned(&word, lang);
             Ok(())
         })
     }

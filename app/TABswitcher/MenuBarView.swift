@@ -46,7 +46,7 @@ struct MenuBarView: View {
                         Image(systemName: "arrow.right").foregroundStyle(.secondary).imageScale(.small)
                         Text(s.to)
                         Spacer()
-                        Text(s.lang.badge).font(.caption).foregroundStyle(.secondary)
+                        Text(s.lang.uppercased()).font(.caption).foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
                     .accessibilityElement(children: .combine)
@@ -115,15 +115,24 @@ struct CheckForUpdatesButton: View {
 }
 
 struct LangBadge: View {
-    let lang: FfiLang
+    /// ISO 639-1, e.g. "en".
+    let lang: String
 
     var body: some View {
-        Text(lang.badge)
+        Text(lang.uppercased())
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-            .accessibilityLabel(lang == .en ? "Раскладка: английская" : "Раскладка: русская")
+            .accessibilityLabel(label)
+    }
+
+    private var label: String {
+        switch lang {
+        case "en": "Раскладка: английская"
+        case "ru": "Раскладка: русская"
+        default: "Раскладка: \(lang.uppercased())"
+        }
     }
 }
 
