@@ -21,8 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageTime, GetMessageW, HC_ACTION, HHOOK,
     HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
     SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
-    WM_TIMER,
+    WINEVENT_OUTOFCONTEXT, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER,
 };
 
 /// Windows silently removes a hook that overran `LowLevelHooksTimeout`; checked this often.
@@ -126,17 +125,8 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
     unsafe { SetTimer(None, 0, WATCHDOG_MS, None) };
     // Out of context: the callback runs in this loop, not inside the other process.
     // SAFETY: `on_win_event` lives as long as the process.
-    let win_event = |e| unsafe {
-        SetWinEventHook(
-            e,
-            e,
-            None,
-            Some(on_win_event),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        )
-    };
+    let win_event =
+        |e| unsafe { SetWinEventHook(e, e, None, Some(on_win_event), 0, 0, WINEVENT_OUTOFCONTEXT) };
     let fg = win_event(EVENT_SYSTEM_FOREGROUND);
     let desk = win_event(EVENT_SYSTEM_DESKTOPSWITCH);
     let sink = mouse_sink();

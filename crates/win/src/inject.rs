@@ -18,6 +18,7 @@ pub const HOLD_MS: u64 = 500;
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x1;
 pub const KEYEVENTF_KEYUP: u32 = 0x2;
 pub const KEYEVENTF_UNICODE: u32 = 0x4;
+pub const KEYEVENTF_SCANCODE: u32 = 0x8;
 const LLKHF_EXTENDED: u32 = 0x1;
 const LLKHF_UP: u32 = 0x80;
 /// Unassigned VK sent around a swallowed Alt/Win hotkey, so releasing Alt does not open the
@@ -190,11 +191,22 @@ impl Replay {
 
     /// The held events, to send tagged `REPLAY`. `done`: the worker finished a replacement;
     /// otherwise (a replay request) a replacement started since then keeps them.
+    /// By scan code: the layout switched meanwhile, and its VKs differ (QWERTZ Y is VK_Z).
     pub fn take(&mut self, now: u64, done: bool) -> Vec<Stroke> {
         if self.busy && !done {
             return Vec::new();
         }
-        let out = self.held[..self.len].to_vec();
+        let out = self.held[..self.len]
+            .iter()
+            .map(|&s| match s.scan {
+                0 => s, // no scan code (a virtual device): the VK is all there is
+                _ => Stroke {
+                    vk: 0,
+                    flags: s.flags | KEYEVENTF_SCANCODE,
+                    ..s
+                },
+            })
+            .collect();
         self.busy = false;
         self.sent += self.len;
         self.len = 0;
@@ -239,6 +251,43 @@ mod tests {
 
     fn d(vk: u16, scan: u16) -> Stroke {
         Stroke { vk, scan, flags: 0 }
+    }
+
+    /// A held stroke as it is replayed.
+    fn sc(s: Stroke) -> Stroke {
+        Stroke {
+            vk: 0,
+            flags: s.flags | KEYEVENTF_SCANCODE,
+            ..s
+        }
+    }
+
+    #[test]
+    fn replay_goes_by_scan_code() {
+        let mut r = Replay::default();
+        r.begin();
+        // QWERTZ Y (VK_Z), and an extended Right Arrow key-up.
+        let y = Stroke::from_hook(0x5A, 0x15, 0);
+        let right_up = Stroke::from_hook(0x27, 0x4D, 0x81);
+        let raw = d(0x41, 0); // no scan code
+        for s in [y, right_up, raw] {
+            r.event(s, false, 1);
+        }
+        let got = r.take(2, true);
+        let want = [
+            Stroke {
+                vk: 0,
+                scan: 0x15,
+                flags: KEYEVENTF_SCANCODE,
+            },
+            Stroke {
+                vk: 0,
+                scan: 0x4D,
+                flags: KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+            },
+            raw,
+        ];
+        assert_eq!(got, want);
     }
 
     fn text(s: &str) -> Vec<Stroke> {
@@ -298,14 +347,14 @@ mod tests {
         for i in 1..4 {
             assert_eq!(r.event(k(i), false, 10), HOLD);
         }
-        assert_eq!(r.take(20, true), [k(1), k(2), k(3)]);
+        assert_eq!(r.take(20, true), [k(1), k(2), k(3)].map(sc));
         // A real key while the replay is on its way waits behind it.
         assert_eq!(r.event(k(1), true, 21), Verdict::Process { replay: false });
         assert_eq!(r.event(k(4), false, 22), HOLD);
         assert_eq!(r.event(k(2), true, 23), Verdict::Process { replay: false });
         // The last replayed event asks for the next batch.
         assert_eq!(r.event(k(3), true, 24), Verdict::Process { replay: true });
-        assert_eq!(r.take(25, false), [k(4)]);
+        assert_eq!(r.take(25, false), [sc(k(4))]);
         assert_eq!(r.event(k(4), true, 26), Verdict::Process { replay: false });
         assert_eq!(r.event(k(5), false, 27), Verdict::Process { replay: false });
         assert!(r.idle());
@@ -325,7 +374,7 @@ mod tests {
         assert_eq!(r.event(k(3), false, 6), HOLD);
         // A replay request queued before the replacement leaves its keys alone.
         assert!(r.take(7, false).is_empty());
-        assert_eq!(r.take(7, true), [k(2), k(3)]);
+        assert_eq!(r.take(7, true), [k(2), k(3)].map(sc));
     }
 
     #[test]
@@ -369,9 +418,9 @@ mod tests {
         assert_eq!(r.event(a.up(), false, 2), HOLD);
         // The Shift-down is gone; the autorepeat stops at the queued key-up of `a`.
         let got = r.take(3, true);
-        assert!(!got.contains(&shift));
+        assert!(!got.contains(&sc(shift)));
         assert_eq!(got.len(), QUEUE);
-        assert_eq!(got[..2], [a, a.up()]);
+        assert_eq!(got[..2], [a, a.up()].map(sc));
         // A bypassed key-up drops every autorepeat of its key.
         r.begin();
         for _ in 0..QUEUE {

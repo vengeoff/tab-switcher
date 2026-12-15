@@ -7,7 +7,7 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
@@ -19,6 +19,8 @@ pub struct App {
     pub name: String,
     /// Runs above our integrity level: UIPI blocks our input there.
     pub elevated: bool,
+    /// One of our own windows (settings, exception words): the engine stays out of it.
+    pub own: bool,
 }
 
 /// An open process handle, closed on drop.
@@ -95,10 +97,20 @@ pub fn app(hwnd: HWND) -> App {
     if hwnd.is_invalid() {
         return App::default();
     }
+    let mut pid = 0;
+    // SAFETY: plain queries.
+    if unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid)) != 0 && pid == GetCurrentProcessId()
+    } {
+        return App {
+            own: true,
+            ..App::default()
+        };
+    }
     let Some(p) = Process::of(hwnd) else {
         return App {
-            name: String::new(),
             elevated: !ours_elevated(),
+            ..App::default()
         };
     };
     let mut name = p.exe().unwrap_or_default();
@@ -114,6 +126,7 @@ pub fn app(hwnd: HWND) -> App {
     App {
         name,
         elevated: !ours_elevated() && p.elevated(),
+        own: false,
     }
 }
 

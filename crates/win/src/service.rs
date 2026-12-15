@@ -295,6 +295,8 @@ struct Keys {
     app: String,
     /// The foreground app runs elevated.
     elevated: bool,
+    /// One of our own windows is in front.
+    own: bool,
     /// Last focused window and whether it is a classic password Edit.
     focus: (isize, bool),
     /// Last layout seen, for `Event::Layout`.
@@ -536,6 +538,7 @@ impl Keys {
             self.reset();
             self.app = app.name;
         }
+        self.own = app.own;
         if app.elevated != self.elevated {
             self.elevated = app.elevated;
             self.reset();
@@ -543,10 +546,10 @@ impl Keys {
         }
     }
 
-    /// A password field has focus, or an elevated window (our input cannot reach it): only the
-    /// Pause hotkey works.
+    /// A password field has focus, an elevated window (our input cannot reach it) or one of our
+    /// own windows: only the Pause hotkey works.
     fn secure(&mut self) -> bool {
-        if self.elevated || self.inner.password.load(Relaxed) {
+        if self.elevated || self.own || self.inner.password.load(Relaxed) {
             return true;
         }
         let Some(hwnd) = layouts::focus_window() else {
@@ -651,6 +654,7 @@ impl Service {
             double: DoubleShift::default(),
             app: String::new(),
             elevated: false,
+            own: false,
             focus: (0, false),
             layout: None,
         };
