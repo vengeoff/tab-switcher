@@ -14,6 +14,8 @@ pub const MAX_UNITS: usize = 1;
 pub const QUEUE: usize = 64;
 /// A hold longer than this (a replayed event swallowed by another hook, a stuck worker) ends.
 pub const HOLD_MS: u64 = 500;
+/// Backstop: a replacement that never reports back (a stuck `SendInput`) releases the hold.
+pub const BUSY_MS: u64 = 2000;
 
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x1;
 pub const KEYEVENTF_KEYUP: u32 = 0x2;
@@ -117,6 +119,8 @@ pub struct Replay {
     sent: usize,
     /// When the last batch was replayed (ms, caller's clock).
     since: u64,
+    /// When the running replacement began.
+    began: u64,
 }
 
 impl Default for Replay {
@@ -127,6 +131,7 @@ impl Default for Replay {
             busy: false,
             sent: 0,
             since: 0,
+            began: 0,
         }
     }
 }
@@ -185,26 +190,43 @@ impl Replay {
     }
 
     /// The hook handed a replacement to the worker: hold everything until it is done.
-    pub fn begin(&mut self) {
+    pub fn begin(&mut self, now: u64) {
         self.busy = true;
+        self.began = now;
+    }
+
+    /// The running replacement is over `BUSY_MS` old: stop holding for it (its held keys become
+    /// due). True once, so the caller can reset the engine.
+    pub fn expire(&mut self, now: u64) -> bool {
+        let stale = self.busy && now.saturating_sub(self.began) > BUSY_MS;
+        if stale {
+            self.busy = false;
+        }
+        stale
     }
 
     /// The held events, to send tagged `REPLAY`. `done`: the worker finished a replacement;
     /// otherwise (a replay request) a replacement started since then keeps them.
-    /// By scan code: the layout switched meanwhile, and its VKs differ (QWERTZ Y is VK_Z).
+    /// Character keys by scan code: the layout switched meanwhile, and its VKs differ (QWERTZ Y
+    /// is VK_Z). Everything else by VK: extended keys, Pause (scan 0x45 is NumLock), AltGr's
+    /// fake LCtrl (scan 0x21D) and virtual devices (scan 0).
     pub fn take(&mut self, now: u64, done: bool) -> Vec<Stroke> {
         if self.busy && !done {
             return Vec::new();
         }
         let out = self.held[..self.len]
             .iter()
-            .map(|&s| match s.scan {
-                0 => s, // no scan code (a virtual device): the VK is all there is
-                _ => Stroke {
-                    vk: 0,
-                    flags: s.flags | KEYEVENTF_SCANCODE,
-                    ..s
-                },
+            .map(|&s| {
+                let char_key = s.flags & KEYEVENTF_EXTENDEDKEY == 0
+                    && crate::keycodes::char_keys().any(|(scan, _)| scan == s.scan);
+                match char_key {
+                    true => Stroke {
+                        vk: 0,
+                        flags: s.flags | KEYEVENTF_SCANCODE,
+                        ..s
+                    },
+                    false => s,
+                }
             })
             .collect();
         self.busy = false;
@@ -265,12 +287,17 @@ mod tests {
     #[test]
     fn replay_goes_by_scan_code() {
         let mut r = Replay::default();
-        r.begin();
-        // QWERTZ Y (VK_Z), and an extended Right Arrow key-up.
+        r.begin(0);
+        // QWERTZ Y (VK_Z) by scan code. By VK: an extended Right Arrow key-up, Pause (scan 0x45
+        // would be NumLock), AltGr's fake LCtrl (scan 0x21D), a key with no scan code, Shift.
         let y = Stroke::from_hook(0x5A, 0x15, 0);
         let right_up = Stroke::from_hook(0x27, 0x4D, 0x81);
-        let raw = d(0x41, 0); // no scan code
-        for s in [y, right_up, raw] {
+        let pause = Stroke::from_hook(0x13, 0x45, 0);
+        let fake_ctrl = Stroke::from_hook(0xA2, 0x21D, 0);
+        let raw = d(0x41, 0);
+        let shift = d(0xA0, 0x2A);
+        let keys = [y, right_up, pause, fake_ctrl, raw, shift];
+        for s in keys {
             r.event(s, false, 1);
         }
         let got = r.take(2, true);
@@ -280,12 +307,11 @@ mod tests {
                 scan: 0x15,
                 flags: KEYEVENTF_SCANCODE,
             },
-            Stroke {
-                vk: 0,
-                scan: 0x4D,
-                flags: KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
-            },
+            right_up,
+            pause,
+            fake_ctrl,
             raw,
+            shift,
         ];
         assert_eq!(got, want);
     }
@@ -343,7 +369,7 @@ mod tests {
         let k = |i: u16| d(0x41 + i, 0x1E);
         assert_eq!(r.event(k(0), false, 0), Verdict::Process { replay: false });
         assert!(r.idle());
-        r.begin();
+        r.begin(0);
         for i in 1..4 {
             assert_eq!(r.event(k(i), false, 10), HOLD);
         }
@@ -364,12 +390,12 @@ mod tests {
     fn replayed_key_starting_a_replacement_holds_the_rest() {
         let mut r = Replay::default();
         let k = |i: u16| d(0x41 + i, 0x1E);
-        r.begin();
+        r.begin(0);
         r.event(k(1), false, 1);
         r.event(k(2), false, 2);
         assert_eq!(r.take(3, true).len(), 2);
         assert_eq!(r.event(k(1), true, 4), Verdict::Process { replay: false });
-        r.begin(); // k(1) was a word boundary
+        r.begin(0); // k(1) was a word boundary
         assert_eq!(r.event(k(2), true, 5), HOLD);
         assert_eq!(r.event(k(3), false, 6), HOLD);
         // A replay request queued before the replacement leaves its keys alone.
@@ -380,7 +406,7 @@ mod tests {
     #[test]
     fn hold_times_out_only_waiting_for_replayed_events() {
         let mut r = Replay::default();
-        r.begin();
+        r.begin(0);
         // A slow replacement is never cut short.
         assert_eq!(r.event(d(1, 0), false, 10 * HOLD_MS), HOLD);
         let t = 10 * HOLD_MS;
@@ -404,7 +430,7 @@ mod tests {
         let shift = d(0xA0, 0x2A);
         let a = d(0x41, 0x1E);
         let mut r = Replay::default();
-        r.begin();
+        r.begin(0);
         assert_eq!(r.event(shift, false, 1), HOLD);
         assert_eq!(r.event(a, false, 1), HOLD);
         assert_eq!(r.event(a.up(), false, 1), HOLD);
@@ -418,15 +444,31 @@ mod tests {
         assert_eq!(r.event(a.up(), false, 2), HOLD);
         // The Shift-down is gone; the autorepeat stops at the queued key-up of `a`.
         let got = r.take(3, true);
-        assert!(!got.contains(&sc(shift)));
+        assert!(!got.contains(&shift));
         assert_eq!(got.len(), QUEUE);
         assert_eq!(got[..2], [a, a.up()].map(sc));
         // A bypassed key-up drops every autorepeat of its key.
-        r.begin();
+        r.begin(0);
         for _ in 0..QUEUE {
             r.event(a, false, 4);
         }
         assert_eq!(r.event(a.up(), false, 4), Verdict::Bypass { replay: false });
         assert!(r.take(5, true).is_empty());
+    }
+
+    #[test]
+    fn stuck_replacement_releases_the_hold() {
+        let a = d(0x41, 0x1E);
+        let mut r = Replay::default();
+        r.begin(100);
+        assert_eq!(r.event(a, false, 100 + BUSY_MS), HOLD);
+        assert!(!r.expire(100 + BUSY_MS));
+        assert!(r.expire(101 + BUSY_MS));
+        assert!(!r.expire(102 + BUSY_MS)); // once
+        assert_eq!(
+            r.event(a.up(), false, 102 + BUSY_MS),
+            Verdict::Hold { replay: true }
+        );
+        assert_eq!(r.take(103 + BUSY_MS, false), [a, a.up()].map(sc));
     }
 }

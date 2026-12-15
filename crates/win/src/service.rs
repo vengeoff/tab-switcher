@@ -7,6 +7,7 @@ use crate::inject::{self, REPLAY, Replay, Step, Stroke, TAG, Verdict};
 use crate::keycodes::{self, Mods, VK_LSHIFT, VK_RSHIFT};
 use crate::layouts::{self, Layouts};
 use crate::secure::{self, Uia};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -167,7 +168,11 @@ impl Inner {
                     trigger,
                     delay_us,
                 } => {
-                    if !self.replace(action, before, trigger, delay_us) {
+                    // A panic (in the listener too) must not leave the hook holding keys forever.
+                    let sent = panic::catch_unwind(AssertUnwindSafe(|| {
+                        self.replace(action, before, trigger, delay_us)
+                    }));
+                    if !matches!(sent, Ok(true)) {
                         self.lost();
                     }
                 }
@@ -314,11 +319,11 @@ impl Keys {
             }
             Input::Foreground(hwnd) => {
                 self.foreground(hwnd);
-                self.resync();
+                self.resync(false);
                 false
             }
-            Input::Resync => {
-                self.resync();
+            Input::Resync(caps) => {
+                self.resync(caps);
                 self.reset();
                 false
             }
@@ -338,13 +343,14 @@ impl Keys {
 
     /// The hook misses input on the secure desktop (Win+L, Ctrl+Alt+Del, UAC) and in elevated
     /// windows: take the modifier state from the system. Not while our own events are in
-    /// flight, which the system state already counts.
-    fn resync(&mut self) {
+    /// flight, which the system state already counts. `caps`: read the Caps Lock toggle too;
+    /// `GetKeyState` on the hook thread may lag, so only at start and on a desktop switch.
+    fn resync(&mut self, caps: bool) {
         if !lock(&self.inner.replay).idle() {
             return;
         }
         // SAFETY: plain queries.
-        let caps = unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0;
+        let caps = caps.then(|| unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0);
         self.mods
             .sync(|vk| unsafe { GetAsyncKeyState(vk.into()) } < 0, caps);
         self.pressed = [0; 4];
@@ -382,6 +388,15 @@ impl Keys {
             return false;
         }
         let now = self.inner.now();
+        if lock(&self.inner.replay).expire(now) {
+            // The worker is stuck past BUSY_MS: give the held keys back from here.
+            eprintln!("tabswitcher: replacement timed out");
+            self.reset();
+            let held = lock(&self.inner.replay).take(now, true);
+            if !inject::send(&held, REPLAY) {
+                lock(&self.inner.replay).abort();
+            }
+        }
         let stroke = Stroke::from_hook(vk, kb.scanCode as u16, kb.flags.0);
         let verdict = lock(&self.inner.replay).event(stroke, replayed, now);
         let replay = match verdict {
@@ -405,7 +420,7 @@ impl Keys {
         };
         match self.process(kb, down, stroke) {
             Out::Job(job, swallow) => {
-                lock(&self.inner.replay).begin();
+                lock(&self.inner.replay).begin(now);
                 self.inner.send(job);
                 swallow
             }
@@ -661,7 +676,7 @@ impl Service {
         // SAFETY: plain getter.
         keys.foreground(unsafe { GetForegroundWindow() });
         // The state at start; the hook tracks it from then on.
-        keys.resync();
+        keys.resync(true);
         let hook = match hook::spawn(Box::new(move |input| keys.handle(input))) {
             Ok(h) => h,
             Err(e) => {

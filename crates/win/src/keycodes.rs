@@ -173,9 +173,10 @@ impl Mods {
         Some(was != self.held)
     }
 
-    /// Rebuilds the state from the system (`down(vk)`: the key is held; `caps`: the toggle),
-    /// after input the hook did not see: the secure desktop, elevated windows.
-    pub fn sync(&mut self, down: impl Fn(u16) -> bool, caps: bool) {
+    /// Rebuilds the state from the system (`down(vk)`: the key is held; `caps`: the toggle, or
+    /// keep the tracked one), after input the hook did not see: the secure desktop, elevated
+    /// windows.
+    pub fn sync(&mut self, down: impl Fn(u16) -> bool, caps: Option<bool>) {
         self.held = 0;
         for vk in [
             VK_LSHIFT,
@@ -191,7 +192,9 @@ impl Mods {
                 self.key(vk, true);
             }
         }
-        self.caps = caps;
+        if let Some(c) = caps {
+            self.caps = c;
+        }
         self.caps_down = down(VK_CAPITAL);
     }
 
@@ -337,8 +340,13 @@ mod tests {
         m.key(VK_CAPITAL, false);
         assert!(m.caps);
         // Win+L: Win-up went to the lock screen; Caps was toggled there.
-        m.sync(|vk| vk == VK_RSHIFT, false);
+        m.sync(|vk| vk == VK_RSHIFT, Some(false));
         assert_eq!(m.bits(), SHIFT);
         assert!(!m.caps);
+        // A foreground change keeps the tracked toggle.
+        m.caps = true;
+        m.sync(|_| false, None);
+        assert_eq!(m.bits(), 0);
+        assert!(m.caps);
     }
 }

@@ -39,8 +39,8 @@ pub enum Input {
     /// A top-level window came to the foreground.
     Foreground(HWND),
     /// Input may have gone past the hook (desktop switch, hook reinstalled): rebuild the
-    /// modifier state from the system.
-    Resync,
+    /// modifier state from the system. True: Caps Lock too (desktop switch only).
+    Resync(bool),
 }
 
 /// Runs on the hook thread for every input; returns true to swallow a key event. Must be quick:
@@ -158,7 +158,7 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
                     Ok(h) => {
                         hook = h;
                         eprintln!("tabswitcher: keyboard hook reinstalled (timed out)");
-                        dispatch(Input::Resync);
+                        dispatch(Input::Resync(false));
                     }
                     Err(e) => eprintln!("tabswitcher: cannot reinstall the keyboard hook: {e}"),
                 }
@@ -282,7 +282,7 @@ unsafe extern "system" fn on_win_event(
     _time: u32,
 ) {
     if event == EVENT_SYSTEM_DESKTOPSWITCH {
-        dispatch(Input::Resync);
+        dispatch(Input::Resync(true));
     } else if !hwnd.is_invalid() {
         dispatch(Input::Foreground(hwnd));
     }
