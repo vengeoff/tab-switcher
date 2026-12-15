@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Tab Switcher — настройки</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <nav aria-label="Разделы настроек">
+    <p class="brand">Tab Switcher <span class="beta">бета</span></p>
+    <div role="tablist" aria-orientation="vertical" id="tabs">
+      <button role="tab" id="t-general" aria-controls="p-general">Основные</button>
+      <button role="tab" id="t-langs" aria-controls="p-langs">Языки</button>
+      <button role="tab" id="t-hotkeys" aria-controls="p-hotkeys">Хоткеи</button>
+      <button role="tab" id="t-exceptions" aria-controls="p-exceptions">Исключения</button>
+      <button role="tab" id="t-autoreplace" aria-controls="p-autoreplace">Автозамена</button>
+      <button role="tab" id="t-learned" aria-controls="p-learned">Обучение</button>
+      <button role="tab" id="t-apps" aria-controls="p-apps">Приложения</button>
+      <button role="tab" id="t-io" aria-controls="p-io">Импорт и экспорт</button>
+      <button role="tab" id="t-about" aria-controls="p-about">О программе</button>
+    </div>
+  </nav>
+
+  <main>
+    <div class="banner error" id="startup-error" role="alert" hidden></div>
+
+    <section role="tabpanel" id="p-general" aria-labelledby="t-general" tabindex="0">
+      <h1>Основные</h1>
+      <div class="group" id="general"></div>
+      <h2>Запуск</h2>
+      <div class="group">
+        <div class="row">
+          <label for="autostart">Запускать при входе в Windows</label>
+          <input type="checkbox" role="switch" id="autostart">
+        </div>
+      </div>
+      <div id="warnings" hidden>
+        <h2>Замечания при загрузке</h2>
+        <ul class="plain" id="warning-list"></ul>
+        <button type="button" id="warnings-hide">Скрыть</button>
+      </div>
+    </section>
+
+    <section role="tabpanel" id="p-langs" aria-labelledby="t-langs" tabindex="0" hidden>
+      <h1>Языки</h1>
+      <p class="lead">Между какими раскладками исправлять текст, не больше четырёх. Если ничего не отмечено, Tab Switcher берёт все установленные в Windows раскладки, которые знает.</p>
+      <fieldset class="group" id="langs"><legend class="sr">Активные языки</legend></fieldset>
+      <div class="banner" id="langs-restart" hidden>
+        <span>Новый набор языков заработает после перезапуска Tab Switcher.</span>
+        <button type="button" class="accent" id="restart">Перезапустить</button>
+      </div>
+    </section>
+
+    <section role="tabpanel" id="p-hotkeys" aria-labelledby="t-hotkeys" tabindex="0" hidden>
+      <h1>Хоткеи</h1>
+      <p class="lead">Нажмите на сочетание, затем новые клавиши. Буквы и цифры нужно нажимать с Ctrl, Alt или Win; Pause, Scroll Lock и F1–F12 можно и с одним Shift. Esc отменяет запись.</p>
+      <div class="group" id="hotkeys"></div>
+      <p class="hint" id="hotkey-hint" role="status"></p>
+    </section>
+
+    <section role="tabpanel" id="p-exceptions" aria-labelledby="t-exceptions" tabindex="0" hidden>
+      <h1>Исключения</h1>
+      <p class="lead">Слова, которые Tab Switcher никогда не исправляет.</p>
+      <form class="inline" id="exception-add">
+        <label class="sr" for="exception-word">Новое слово</label>
+        <input id="exception-word" placeholder="Новое слово" autocomplete="off" spellcheck="false">
+        <button type="submit">Добавить</button>
+      </form>
+      <label class="sr" for="exception-search">Поиск</label>
+      <input type="search" id="exception-search" placeholder="Поиск" autocomplete="off">
+      <ul class="list" id="exception-list"></ul>
+      <p class="hint" id="exception-count"></p>
+    </section>
+
+    <section role="tabpanel" id="p-autoreplace" aria-labelledby="t-autoreplace" tabindex="0" hidden>
+      <h1>Автозамена</h1>
+      <p class="lead">Сокращение заменяется полным текстом после пробела или знака препинания.</p>
+      <form class="inline" id="autoreplace-add">
+        <label class="sr" for="ar-from">Сокращение</label>
+        <input id="ar-from" placeholder="Сокращение" autocomplete="off" spellcheck="false">
+        <label class="sr" for="ar-to">Замена</label>
+        <input id="ar-to" placeholder="Замена" autocomplete="off" class="grow">
+        <button type="submit">Добавить</button>
+      </form>
+      <table>
+        <thead><tr><th scope="col">Сокращение</th><th scope="col">Замена</th><th scope="col"><span class="sr">Действия</span></th></tr></thead>
+        <tbody id="autoreplace-list"></tbody>
+      </table>
+    </section>
+
+    <section role="tabpanel" id="p-learned" aria-labelledby="t-learned" tabindex="0" hidden>
+      <h1>Обучение</h1>
+      <div class="group">
+        <div class="row">
+          <div>
+            <label for="learning">Учиться на моих исправлениях</label>
+            <p id="learning-d">Выученные слова хранятся только на этом компьютере.</p>
+          </div>
+          <input type="checkbox" role="switch" id="learning" aria-describedby="learning-d">
+        </div>
+      </div>
+      <div class="toolbar">
+        <button type="button" id="learn-text">Обучить на тексте…</button>
+        <button type="button" id="learned-clear">Очистить всё…</button>
+      </div>
+      <p class="hint" id="learn-report" role="status"></p>
+      <table>
+        <thead><tr><th scope="col">Слово</th><th scope="col">Язык</th><th scope="col" class="num">Раз</th><th scope="col"><span class="sr">Действия</span></th></tr></thead>
+        <tbody id="learned-list"></tbody>
+      </table>
+    </section>
+
+    <section role="tabpanel" id="p-apps" aria-labelledby="t-apps" tabindex="0" hidden>
+      <h1>Приложения</h1>
+      <p class="lead">«Только хоткей»: слова не исправляются сами, хоткеи работают. «Строгий»: исправляются только явные ошибки. Терминалы и редакторы кода без своей строки работают в строгом режиме.</p>
+      <form class="inline" id="app-add">
+        <label class="sr" for="app-name">Имя программы</label>
+        <input id="app-name" placeholder="telegram.exe" autocomplete="off" spellcheck="false">
+        <button type="submit">Добавить</button>
+        <button type="button" id="app-pick">Выбрать программу…</button>
+      </form>
+      <table>
+        <thead><tr><th scope="col">Программа</th><th scope="col">Режим</th><th scope="col">Раннее</th><th scope="col">Строгий</th><th scope="col">Задержка</th><th scope="col"><span class="sr">Действия</span></th></tr></thead>
+        <tbody id="app-list"></tbody>
+      </table>
+    </section>
+
+    <section role="tabpanel" id="p-io" aria-labelledby="t-io" tabindex="0" hidden>
+      <h1>Импорт и экспорт</h1>
+      <div id="io"></div>
+      <div id="io-report" role="status"></div>
+    </section>
+
+    <section role="tabpanel" id="p-about" aria-labelledby="t-about" tabindex="0" hidden>
+      <h1>О программе</h1>
+      <dl class="group facts">
+        <div class="row"><dt>Версия</dt><dd id="version"></dd></div>
+        <div class="row"><dt>Лицензия</dt><dd>MIT</dd></div>
+      </dl>
+      <p id="privacy"></p>
+      <p>Это бета-версия для Windows: установщик пока без цифровой подписи.</p>
+      <h2>Данные</h2>
+      <p>Частотные словари построены на списках FrequencyWords (Hermit Dave) из данных OpenSubtitles и распространяются по лицензии CC BY-SA 4.0.</p>
+      <p class="urls">github.com/hermitdave/FrequencyWords<br>creativecommons.org/licenses/by-sa/4.0</p>
+    </section>
+
+    <p class="toast" id="toast" role="alert" hidden></p>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="toolbar end">
+        <button value="cancel" autofocus>Отмена</button>
+        <button value="ok" class="danger" id="confirm-ok"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

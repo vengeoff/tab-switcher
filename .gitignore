@@ -8,3 +8,4 @@ app/TABswitcher.xcodeproj/
 /dist/
 app/Config/Local.xcconfig
 /tools/build-models/.cache/
+/app-win/src-tauri/gen/

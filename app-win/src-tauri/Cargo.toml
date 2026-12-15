@@ -1,0 +1,28 @@
+[package]
+name = "tabswitcher-win-app"
+description = "Tab Switcher for Windows: tray and settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Release builds only (release.yml): the one network access of the Windows app.
+updater = ["dep:tauri-plugin-updater"]
+
+# Unconditional: build.rs runs on the host and calls it only for a Windows target.
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# Everything else is Windows-only, so `cargo clippy --workspace` on macOS stays cheap.
+[target.'cfg(windows)'.dependencies]
+tabswitcher-core = { path = "../../crates/core" }
+tabswitcher-win = { path = "../../crates/win" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", optional = true }
+windows-version = "0.1"
