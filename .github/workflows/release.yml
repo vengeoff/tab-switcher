@@ -239,6 +239,8 @@ jobs:
   # GitHub Release, and adds its installers to it.
   windows:
     needs: release
+    # A dry run builds the installers even when the mac job fails or finds no runner.
+    if: ${{ !cancelled() && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) }}
     runs-on: windows-2025
     permissions:
       contents: write # upload to the GitHub Release
