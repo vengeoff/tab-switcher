@@ -9,12 +9,17 @@ use crate::detect::{Detector, Evidence};
 use crate::engine::{Engine, LearnSink, Stat};
 use crate::io;
 use crate::layout::{KeyMap, Lang};
-use crate::learn::{UserData, parse_import};
+use crate::learn::{LearnReport, UserData, parse_import, text_words};
 use crate::settings::Settings;
 use crate::store::{Data, Store, write_atomic};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// "Learn from my text" limits: a text file, not a dump.
+const LEARN_TEXT_MAX: u64 = 8 << 20;
+const LEARN_LINE_MAX: usize = 65_536;
 
 /// Locks ignoring poison (see the module doc).
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -270,6 +275,45 @@ impl Session {
         Ok(r)
     }
 
+    /// "Learn from my text" (Task 30): learns the words of a UTF-8 text file that are missing
+    /// from the dictionary and occur at least twice, then saves. Only those words are kept,
+    /// never the text. Refused (`Invalid`) with learning off and for a file that is not plain
+    /// text: over LEARN_TEXT_MAX bytes, not UTF-8, with a NUL or a line over LEARN_LINE_MAX
+    /// chars. Counting happens before taking the user lock.
+    pub fn learn_text_file(&self, path: &Path) -> Result<LearnReport, Error> {
+        let p = path.display();
+        let bad = |m: &str| Err(Error::Invalid(format!("{p}: {m}")));
+        if !self.settings().learning {
+            return bad("learning is off");
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(LEARN_TEXT_MAX + 1).read_to_end(&mut bytes))
+            .map_err(|e| Error::Io(format!("{p}: {e}")))?;
+        if bytes.len() as u64 > LEARN_TEXT_MAX {
+            return bad(&format!("larger than {} MiB", LEARN_TEXT_MAX >> 20));
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            return bad("not UTF-8 text");
+        };
+        if text.contains('\0') {
+            return bad("not a text file");
+        }
+        if let Some(n) = text
+            .lines()
+            .position(|l| l.chars().count() > LEARN_LINE_MAX)
+        {
+            return bad(&format!(
+                "line {} is longer than {LEARN_LINE_MAX} characters",
+                n + 1
+            ));
+        }
+        let (words, mut r) = text_words(&text, self.keymap.langs(), &self.detector);
+        lock(&self.user).learn_words(words, &mut r);
+        self.save(true)?;
+        Ok(r)
+    }
+
     /// Writes the canonical form of one list atomically (temp file next to `path`, then rename).
     pub fn export_file(&self, kind: io::Kind, path: &Path) -> Result<(), Error> {
         let p = path.display();
@@ -390,6 +434,37 @@ mod tests {
         s.save(true).unwrap();
         let (t, _) = Session::load(dir.clone(), KeyMap::us_russian()).unwrap();
         assert!(!t.settings().enabled && t.settings().sound);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn learn_text_file_keeps_words_not_text() {
+        let dir = tmp();
+        let s = session(&dir);
+        let f = dir.join("in.txt");
+        fs::write(&f, "Деплой в kubernetes, потом деплой.\nkubernetes упал\n").unwrap();
+        let r = s.learn_text_file(&f).unwrap();
+        assert_eq!((r.words_seen, r.added), (7, 2), "{r:?}");
+        let (again, _) = Session::load(dir.clone(), KeyMap::us_russian()).unwrap();
+        assert_eq!(again.learned(), s.learned());
+        assert_eq!(s.learned().len(), 2);
+        // Only the words reached the store.
+        for e in fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p != f {
+                let t = fs::read_to_string(&p).unwrap_or_default();
+                assert!(!t.contains("потом") && !t.contains("упал"), "{p:?}");
+            }
+        }
+        let long = format!("{}\n", "a".repeat(LEARN_LINE_MAX + 1));
+        for bad in [&[0xffu8, 0xfe][..], b"text\0text", long.as_bytes()] {
+            fs::write(&f, bad).unwrap();
+            let e = s.learn_text_file(&f);
+            assert!(matches!(e, Err(Error::Invalid(_))), "{e:?}");
+        }
+        fs::write(&f, "zxq zxq").unwrap();
+        s.update(|x| x.learning = false).unwrap();
+        assert!(matches!(s.learn_text_file(&f), Err(Error::Invalid(_))));
         fs::remove_dir_all(dir).unwrap();
     }
 

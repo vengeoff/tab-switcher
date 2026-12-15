@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Learned: Identifiable {
     public var id: String { "\(langCode):\(word)" }
@@ -10,6 +11,8 @@ struct LearnedView: View {
     @State private var selection = Set<String>()
     @State private var error: String?
     @State private var confirmClear = false
+    @State private var pickingText = false
+    @State private var report: LearnReport?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -30,13 +33,29 @@ struct LearnedView: View {
             HStack {
                 Button("Забыть", action: forget).disabled(selection.isEmpty)
                 Spacer()
+                Button("Обучить на тексте…") { pickingText = true }
+                    .disabled(!model.settings.learning)
+                    .help("Слова из файла .txt, которых нет в словаре и которые встречаются хотя бы дважды. Сам текст не сохраняется.")
                 // Enabled with no words too: it also resets the adaptive thresholds.
                 Button("Очистить всё…") { confirmClear = true }
+            }
+            if let report {
+                Text("Из текста: слов \(report.wordsSeen), выучено \(report.added), пропущено \(report.skipped).")
+                    .foregroundStyle(.secondary)
             }
             if let error { ErrorText(error) }
         }
         .padding(20)
         .onAppear(perform: reload)
+        .fileImporter(isPresented: $pickingText, allowedContentTypes: [.plainText]) { r in
+            report = nil
+            switch r {
+            case .failure(let e): error = "Не удалось открыть файл: \(e.localizedDescription)"
+            case .success(let url):
+                error = failure { report = try model.core.learnTextFile(path: url.path) }
+                reload()
+            }
+        }
         .confirmationDialog("Очистить всё выученное?", isPresented: $confirmClear) {
             Button("Очистить", role: .destructive) {
                 error = failure { try model.core.clearLearned() }

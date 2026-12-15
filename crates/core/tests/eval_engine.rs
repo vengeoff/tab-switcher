@@ -7,7 +7,7 @@ use std::time::Instant;
 use tabswitcher_core::detect::Detector;
 use tabswitcher_core::engine::{Action, Engine, KeyInput};
 use tabswitcher_core::layout::{KeyMap, Lang};
-use tabswitcher_core::learn::UserData;
+use tabswitcher_core::learn::{UserData, text_words};
 use tabswitcher_core::settings::Settings;
 use tabswitcher_core::store::Data;
 
@@ -74,10 +74,11 @@ impl Sim {
     /// Fresh install: default settings and exception lists, learning off so results do not
     /// depend on the order of the data.
     fn new() -> Sim {
-        Sim::with_learning(false)
+        Sim::with(false, "")
     }
 
-    fn with_learning(learning: bool) -> Sim {
+    /// `text`: taught with "learn from my text" first (Task 30).
+    fn with(learning: bool, text: &str) -> Sim {
         let settings = Settings {
             learning,
             hint: true,
@@ -96,7 +97,12 @@ impl Sim {
             stats: Vec::new(),
             warnings: Vec::new(),
         };
-        let user = Box::new(UserData::from_data(&data));
+        let mut user = Box::new(UserData::from_data(&data));
+        let (words, mut r) = text_words(text, Lang::ALL, &Detector::embedded(Lang::ALL));
+        user.learn_words(words, &mut r);
+        if !text.is_empty() {
+            println!("learned_text: {r:?}");
+        }
         Sim {
             screen: String::new(),
             layout: Lang::En,
@@ -449,7 +455,7 @@ fn run(
 /// Task 28: learning on, the user undoes every broken word and converts every missed one
 /// right after its Space. (broken, missed) per pass over `data`, the same each pass.
 fn adaptive(data: &[Vec<Word>], passes: usize) -> (Vec<(u32, u32)>, Sim) {
-    let mut sim = Sim::with_learning(true);
+    let mut sim = Sim::with(true, "");
     let mut out = Vec::new();
     for _ in 0..passes {
         let mut rng = 3;
@@ -505,11 +511,19 @@ fn eval_engine() {
         5,
     );
     sim.app = APP;
+    let text: Vec<String> = mixed().into_iter().flatten().map(|w| w.text).collect();
+    let mut taught = Sim::with(false, &text.join(" ").repeat(2));
     let scenarios = [
         ("strict", strict),
         ("start_right", run(&mut sim, &base, |l, _| l, 0.0, 1)),
         ("start_wrong", run(&mut sim, &base, |l, _| other(l), 0.0, 2)),
         ("mixed", run(&mut sim, &mixed(), |l, _| l, MANUAL_SWITCH, 3)),
+        // Task 30: names and jargon of `mixed` learned from its text, given twice so that every
+        // word not in the dictionary qualifies (2+ occurrences).
+        (
+            "learned_text",
+            run(&mut taught, &mixed(), |l, _| l, MANUAL_SWITCH, 3),
+        ),
         (
             "typo",
             run(

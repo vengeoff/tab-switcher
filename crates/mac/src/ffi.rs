@@ -298,6 +298,14 @@ impl From<io::Report> for ImportReport {
     }
 }
 
+/// "Learn from my text": word tokens in the file, words learned, distinct words left out.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LearnReport {
+    pub words_seen: u64,
+    pub added: u64,
+    pub skipped: u64,
+}
+
 /// Service events. Called on the event-tap thread (inside the keyboard callback) or on the
 /// main thread. Implementations must return immediately and must never block: hop to the
 /// main actor asynchronously (`Task { @MainActor in ... }` / `DispatchQueue.main.async`),
@@ -544,6 +552,20 @@ impl Core {
         })
     }
 
+    /// Learns the words of a UTF-8 text file that are missing from the dictionary and occur at
+    /// least twice, and saves; the text itself is not kept. Throws `Invalid` with learning off
+    /// and for a file that is not plain text (over 8 MiB, not UTF-8, binary, very long lines).
+    pub fn learn_text_file(&self, path: String) -> Result<LearnReport, CoreError> {
+        self.with_service(|s| {
+            let r = s.session().learn_text_file(Path::new(&path))?;
+            Ok(LearnReport {
+                words_seen: r.words_seen as u64,
+                added: r.added as u64,
+                skipped: r.skipped as u64,
+            })
+        })
+    }
+
     /// Writes the canonical form of one list atomically (temp file next to `path`, then rename).
     pub fn export_file(&self, kind: DataKind, path: String) -> Result<(), CoreError> {
         self.with_service(|s| Ok(s.session().export_file(kind.into(), Path::new(&path))?))
@@ -615,6 +637,10 @@ mod tests {
         assert_eq!(c.exceptions(), Err(CoreError::NotRunning));
         assert_eq!(
             c.import_file(DataKind::Learned, "/nonexistent".into(), ImportMode::Merge),
+            Err(CoreError::NotRunning)
+        );
+        assert_eq!(
+            c.learn_text_file("/nonexistent".into()),
             Err(CoreError::NotRunning)
         );
         assert_eq!(c.stop(), Ok(()));

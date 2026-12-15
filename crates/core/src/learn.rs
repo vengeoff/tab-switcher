@@ -67,6 +67,49 @@ fn per_lang() -> Vec<HashMap<String, u32>> {
     vec![HashMap::new(); Lang::ALL.len()]
 }
 
+/// "Learn from my text" (Task 30): word tokens in the text, new learned words, and distinct
+/// words left out (dictionary words, seen once, not storable, already learned, over the cap).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LearnReport {
+    pub words_seen: usize,
+    pub added: usize,
+    pub skipped: usize,
+}
+
+/// First step of "learn from my text", needs no lock: the words of `langs` that pass the
+/// privacy filter, are missing from `dict` and occur at least twice, for `UserData::learn_words`.
+/// Only these words are kept, never the text.
+pub fn text_words(
+    text: &str,
+    langs: &[Lang],
+    dict: &Detector,
+) -> (Vec<(String, Lang)>, LearnReport) {
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    let mut r = LearnReport::default();
+    for t in text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|t| !t.is_empty())
+    {
+        r.words_seen += 1;
+        *seen.entry(t.to_lowercase()).or_default() += 1;
+    }
+    let mut words = Vec::new();
+    for (w, n) in seen {
+        let before = words.len();
+        if n >= 2 {
+            words.extend(
+                langs
+                    .iter()
+                    .filter(|&&l| storable(&w, l) && !dict.is_dict_word(&w, l))
+                    .map(|&l| (w.clone(), l)),
+            );
+        }
+        r.skipped += (words.len() == before) as usize;
+    }
+    words.sort();
+    (words, r)
+}
+
 /// Valid rows of one list, ready for `UserData::apply`.
 #[derive(Debug, PartialEq)]
 pub enum Parsed {
@@ -329,6 +372,23 @@ impl UserData {
         }
         self.dirty = true;
         Ok(())
+    }
+
+    /// Second (locked) step of "learn from my text", after `text_words`: each word gets the
+    /// count LEARNED_K. Already learned ones and those over LEARNED_CAP are skipped. Works with
+    /// learning off, like an import; the UI offers it only with learning on.
+    pub fn learn_words(&mut self, words: Vec<(String, Lang)>, r: &mut LearnReport) {
+        for (w, l) in words {
+            let m = &self.learned[ix(l)];
+            let known = m.get(&w).is_some_and(|&c| c >= LEARNED_K);
+            if known || (!m.contains_key(&w) && self.learned_len() >= LEARNED_CAP) {
+                r.skipped += 1;
+            } else {
+                self.learned[ix(l)].insert(w, LEARNED_K);
+                r.added += 1;
+                self.dirty = true;
+            }
+        }
     }
 
     /// One list in its canonical file format.

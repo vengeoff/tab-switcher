@@ -556,3 +556,29 @@ fn adaptive_off_without_learning_and_cleared_with_it() {
     assert!(u.take_dirty() && out(&u).stats.is_empty());
     assert_eq!(u.margin_adj(En, Ru), 0.0);
 }
+
+#[test]
+fn learn_from_text_takes_repeated_unknown_words() {
+    let d = Detector::embedded(Lang::ALL);
+    let text = "Kubernetes и kubernetes; hello hello, ГЫГЫ гыгы! zzqx once. \
+                Привет-привет 42zxq42zxq x x";
+    let (words, mut r) = text_words(text, &[En, Ru], &d);
+    // `hello`, `привет` are dictionary words; `zzqx`, `once` occur once; `x` is too short.
+    assert_eq!(
+        words,
+        [(s("kubernetes"), En), (s("zxq"), En), (s("гыгы"), Ru)]
+    );
+    assert_eq!((r.words_seen, r.skipped), (15, 6));
+    let mut u = user();
+    u.add_learned("zxq", En, LEARNED_K);
+    u.take_dirty();
+    u.learn_words(words, &mut r);
+    assert_eq!((r.added, r.skipped), (2, 7));
+    assert!(u.take_dirty());
+    assert_eq!(u.learned("kubernetes", En), LEARNED_K);
+    assert_eq!(u.learned("гыгы", Ru), LEARNED_K);
+}
+
+fn s(x: &str) -> String {
+    x.to_string()
+}
