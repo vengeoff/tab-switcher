@@ -198,7 +198,8 @@ impl Mods {
         self.caps_down = down(VK_CAPITAL);
     }
 
-    fn has(&self, vk: u16) -> bool {
+    /// Modifier `vk` (Shift, Ctrl, Alt or Win, left or right) is held.
+    pub fn has(&self, vk: u16) -> bool {
         let bit = match vk {
             VK_LWIN => 1 << 6,
             VK_RWIN => 1 << 7,

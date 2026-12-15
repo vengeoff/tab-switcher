@@ -93,6 +93,8 @@ enum Job {
         trigger: Option<Trigger>,
         /// Pause between strokes for the app in front (`Engine::key_delay_us`).
         delay_us: u32,
+        /// Modifiers held at the trigger, per the hook: released around the replacement.
+        mods: Mods,
     },
     /// Send the held keys.
     Replay,
@@ -167,10 +169,11 @@ impl Inner {
                     before,
                     trigger,
                     delay_us,
+                    mods,
                 } => {
                     // A panic (in the listener too) must not leave the hook holding keys forever.
                     let sent = panic::catch_unwind(AssertUnwindSafe(|| {
-                        self.replace(action, before, trigger, delay_us)
+                        self.replace(action, before, trigger, delay_us, mods)
                     }));
                     if !matches!(sent, Ok(true)) {
                         self.lost();
@@ -178,11 +181,21 @@ impl Inner {
                 }
             }
             let held = lock(&self.replay).take(self.now(), done);
-            if !inject::send(&held, REPLAY) {
-                lock(&self.replay).abort();
+            if !self.replay(&held) {
                 self.lost();
             }
         }
+    }
+
+    /// Sends the held keys back; false if not all went out. Then their modifier key-ups are
+    /// retried alone, or a modifier the user let go stays down system-wide.
+    fn replay(&self, held: &[Stroke]) -> bool {
+        if inject::send(held, REPLAY) {
+            return true;
+        }
+        lock(&self.replay).abort();
+        inject::send(&inject::modifier_ups(held), REPLAY);
+        false
     }
 
     /// `SendInput` fell short (an elevated window came to the front, the desktop switched): what
@@ -199,6 +212,7 @@ impl Inner {
         before: Option<Lang>,
         trigger: Option<Trigger>,
         delay_us: u32,
+        mods: Mods,
     ) -> bool {
         let Action::Replace {
             delete,
@@ -222,11 +236,20 @@ impl Inner {
             km,
             inject::MAX_UNITS,
         );
-        // The trigger was swallowed so it cannot overtake the replacement: give it back.
-        if !repost && trigger.is_some() {
-            steps.push(Step::Original);
-        }
-        let strokes = inject::strokes(&steps, trigger.map(|t| t.stroke));
+        // The trigger was swallowed so it cannot overtake the replacement: give it back, last,
+        // under the modifiers it was typed with.
+        let original = !repost || steps.last() == Some(&Step::Original);
+        steps.retain(|s| *s != Step::Original);
+        // From the hook's state, not `GetAsyncKeyState`: the double-Shift key-up may not have
+        // reached the system yet, and a Shift put back down would stick. The user's modifier
+        // key-ups meanwhile are held and replayed after the restore.
+        // shortcut: a key-up bypassing a full queue (QUEUE) or a BUSY_MS timeout lands before
+        // the restore and leaves the modifier down until pressed again; track it if seen.
+        let (up, restore) = inject::release(|vk| mods.has(vk));
+        let mut strokes = up;
+        strokes.extend(inject::strokes(&steps, None));
+        strokes.extend(restore);
+        strokes.extend(trigger.filter(|_| original).map(|t| t.stroke));
         let sent = match delay_us {
             0 => inject::send(&strokes, TAG),
             us => strokes.iter().all(|s| {
@@ -327,6 +350,24 @@ impl Keys {
                 self.reset();
                 false
             }
+            Input::Tick => {
+                let now = self.inner.now();
+                self.expire(now);
+                if lock(&self.inner.replay).due(now) {
+                    self.inner.send(Job::Replay);
+                }
+                false
+            }
+        }
+    }
+
+    /// The worker is stuck past BUSY_MS: give the held keys back from here.
+    fn expire(&mut self, now: u64) {
+        if lock(&self.inner.replay).expire(now) {
+            eprintln!("tabswitcher: replacement timed out");
+            self.reset();
+            let held = lock(&self.inner.replay).take(now, true);
+            self.inner.replay(&held);
         }
     }
 
@@ -388,15 +429,7 @@ impl Keys {
             return false;
         }
         let now = self.inner.now();
-        if lock(&self.inner.replay).expire(now) {
-            // The worker is stuck past BUSY_MS: give the held keys back from here.
-            eprintln!("tabswitcher: replacement timed out");
-            self.reset();
-            let held = lock(&self.inner.replay).take(now, true);
-            if !inject::send(&held, REPLAY) {
-                lock(&self.inner.replay).abort();
-            }
-        }
+        self.expire(now);
         let stroke = Stroke::from_hook(vk, kb.scanCode as u16, kb.flags.0);
         let verdict = lock(&self.inner.replay).event(stroke, replayed, now);
         let replay = match verdict {
@@ -525,6 +558,7 @@ impl Keys {
                     caps,
                 }),
                 delay_us: self.delay_us(),
+                mods: self.mods,
             },
             true,
         )
@@ -596,6 +630,7 @@ impl Keys {
                         before: Some(layout),
                         trigger: None,
                         delay_us: self.delay_us(),
+                        mods: self.mods,
                     },
                     true,
                 )

@@ -28,6 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const WATCHDOG_MS: u32 = 5000;
 /// Input this much newer than the last key and mouse event we saw came past the hook.
 const SLACK_MS: u32 = 1000;
+/// `Input::Tick` period: a hold times out even when no key comes (`HOLD_MS`, `BUSY_MS`).
+const TICK_MS: u32 = 250;
 /// `usButtonFlags`: left, right, middle, X1, X2 down.
 const BUTTONS_DOWN: u16 = 0x1 | 0x4 | 0x10 | 0x40 | 0x100;
 
@@ -41,6 +43,8 @@ pub enum Input {
     /// Input may have gone past the hook (desktop switch, hook reinstalled): rebuild the
     /// modifier state from the system. True: Caps Lock too (desktop switch only).
     Resync(bool),
+    /// Timer: run the hold timeouts.
+    Tick,
 }
 
 /// Runs on the hook thread for every input; returns true to swallow a key event. Must be quick:
@@ -121,8 +125,14 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
             return;
         }
     };
-    // SAFETY: a thread timer (no window, no callback): WM_TIMER arrives in this loop.
-    unsafe { SetTimer(None, 0, WATCHDOG_MS, None) };
+    // SAFETY: thread timers (no window, no callback): WM_TIMER, with the returned id in wParam,
+    // arrives in this loop.
+    let (watchdog, _) = unsafe {
+        (
+            SetTimer(None, 0, WATCHDOG_MS, None),
+            SetTimer(None, 0, TICK_MS, None),
+        )
+    };
     // Out of context: the callback runs in this loop, not inside the other process.
     // SAFETY: `on_win_event` lives as long as the process.
     let win_event =
@@ -147,6 +157,8 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
             if mouse_down(msg.lParam) {
                 dispatch(Input::Mouse);
             }
+        } else if msg.message == WM_TIMER && msg.wParam.0 != watchdog {
+            dispatch(Input::Tick);
         } else if msg.message == WM_TIMER {
             let now = last_input();
             let missed = |t: u32| now.wrapping_sub(t) as i32 > SLACK_MS as i32;

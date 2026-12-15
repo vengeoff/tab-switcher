@@ -96,6 +96,54 @@ pub fn mask() -> [Stroke; 2] {
     [d, d.up()]
 }
 
+/// Modifier keys as (VK, scan code, extended): Shift, Ctrl, Alt, Win, left then right. The
+/// right-hand ones need the extended flag, or Windows takes them for the left-hand keys.
+const MODIFIERS: [(u16, u16, bool); 8] = [
+    (0xA0, 0x2A, false),
+    (0xA1, 0x36, false),
+    (0xA2, 0x1D, false),
+    (0xA3, 0x1D, true),
+    (0xA4, 0x38, false),
+    (0xA5, 0x38, true),
+    (0x5B, 0x5B, true),
+    (0x5C, 0x5C, true),
+];
+
+/// Key-ups for the modifiers `down(vk)` reports held, and the key-downs that put them back.
+/// Windows adds held modifiers to `SendInput`: under Ctrl or Alt a Backspace deletes a word or
+/// undoes. A mask key on both sides keeps the releases from opening the menu bar or Start, or
+/// switching the input language (Alt+Shift, Ctrl+Shift).
+pub fn release(down: impl Fn(u16) -> bool) -> (Vec<Stroke>, Vec<Stroke>) {
+    let held: Vec<Stroke> = MODIFIERS
+        .iter()
+        .filter(|m| down(m.0))
+        .map(|&(vk, scan, ext)| Stroke {
+            vk,
+            scan,
+            flags: if ext { KEYEVENTF_EXTENDEDKEY } else { 0 },
+        })
+        .collect();
+    if held.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut up = mask().to_vec();
+    up.extend(held.iter().rev().map(|s| s.up()));
+    let mut restore = held;
+    restore.extend(mask());
+    (up, restore)
+}
+
+/// The modifier key-ups `batch` ends with, per key: if the batch is lost, these must still go
+/// out, or the modifier stays down system-wide.
+pub fn modifier_ups(batch: &[Stroke]) -> Vec<Stroke> {
+    MODIFIERS
+        .iter()
+        .filter_map(|m| batch.iter().rev().find(|s| s.vk == m.0))
+        .filter(|s| s.flags & KEYEVENTF_KEYUP != 0)
+        .copied()
+        .collect()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// Handle the event as usual. `replay`: the last replayed event came through with keys still
@@ -142,12 +190,7 @@ impl Replay {
         if replayed {
             self.sent = self.sent.saturating_sub(1);
         }
-        if !self.busy && self.sent > 0 && now.saturating_sub(self.since) > HOLD_MS {
-            // Only the wait for our replayed events times out, never a running replacement.
-            self.sent = 0;
-        }
-        // Nothing of ours is in flight: the held keys are due.
-        let replay = !self.busy && self.sent == 0 && self.len > 0;
+        let replay = self.due(now);
         if (!self.busy && self.sent == 0 && self.len == 0) || (replayed && !self.busy) {
             return Verdict::Process { replay };
         }
@@ -177,6 +220,16 @@ impl Replay {
             self.held.copy_within(i + 1..self.len, i);
             self.len -= 1;
         }
+    }
+
+    /// Nothing of ours is in flight and keys are held: they are due. Also run from a timer, so
+    /// a hold ends without a next key event.
+    pub fn due(&mut self, now: u64) -> bool {
+        if !self.busy && self.sent > 0 && now.saturating_sub(self.since) > HOLD_MS {
+            // Only the wait for our replayed events times out, never a running replacement.
+            self.sent = 0;
+        }
+        !self.busy && self.sent == 0 && self.len > 0
     }
 
     /// Nothing held, running or on its way back.
@@ -454,6 +507,44 @@ mod tests {
         }
         assert_eq!(r.event(a.up(), false, 4), Verdict::Bypass { replay: false });
         assert!(r.take(5, true).is_empty());
+    }
+
+    #[test]
+    fn held_modifiers_are_released_around_the_replacement() {
+        assert_eq!(release(|_| false), (vec![], vec![]));
+        // Left Ctrl and Right Alt (AltGr): released in reverse, Right Alt as an extended key.
+        let (up, down) = release(|vk| matches!(vk, 0xA2 | 0xA5));
+        let ctrl = d(0xA2, 0x1D);
+        let ralt = Stroke {
+            vk: 0xA5,
+            scan: 0x38,
+            flags: KEYEVENTF_EXTENDEDKEY,
+        };
+        let [m, mu] = mask();
+        assert_eq!(up, [m, mu, ralt.up(), ctrl.up()]);
+        assert_eq!(down, [ctrl, ralt, m, mu]);
+    }
+
+    #[test]
+    fn lost_batch_keeps_its_modifier_key_ups() {
+        let shift = d(0xA0, 0x2A);
+        let ctrl = d(0xA2, 0x1D);
+        let a = d(0x41, 0x1E);
+        // Shift ends up, Ctrl ends down, `a` is no modifier.
+        let batch = [shift, a, a.up(), ctrl.up(), shift.up(), ctrl];
+        assert_eq!(modifier_ups(&batch), [shift.up()]);
+    }
+
+    #[test]
+    fn hold_ends_on_a_timer() {
+        let mut r = Replay::default();
+        r.begin(0);
+        r.event(d(1, 0), false, 1);
+        assert!(!r.due(2)); // the replacement is running
+        assert_eq!(r.take(3, true), [d(1, 0)]);
+        r.event(d(2, 0), false, 4);
+        assert!(!r.due(3 + HOLD_MS)); // waiting for the replayed event
+        assert!(r.due(4 + HOLD_MS));
     }
 
     #[test]
