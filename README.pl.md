@@ -20,6 +20,8 @@ Siedem języków, nauka na urządzeniu, bez telemetrii. Rdzeń w Ruście, natywn
 
 [**Pobierz dla macOS**](https://github.com/vengeoff/tab-switcher/releases/latest) · [Windows (beta)](#windows-beta) · [Strona www](https://vengeoff.github.io/tab-switcher/)
 
+<sub>Projekt studia <a href="https://tabdev.ru">TabDev</a></sub>
+
 </div>
 
 ## Zobacz, jak to działa

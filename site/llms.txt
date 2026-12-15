@@ -2,6 +2,7 @@
 
 > Free, open-source (MIT) Punto Switcher alternative. Fixes text typed in the wrong keyboard layout (for example `ghbdtn` becomes `привет`) and switches the layout. Version 0.2.0: macOS 14+ on Apple Silicon, plus a Windows 10 22H2 / 11 beta (x64 and ARM64). Rust core, native SwiftUI menu-bar app on macOS, Tauri tray app on Windows. The site is in Russian and English.
 
+- Made by the TabDev studio: https://tabdev.ru
 - Languages: Russian, English, Ukrainian, Belarusian, Kazakh, German, Polish; up to four active at once. Pairs with different scripts (such as English and Russian) switch automatically; pairs that are easy to confuse work only on demand (double Shift).
 - Corrects the word after a space, punctuation or Enter; can also correct mid-word when the layout is clearly wrong. Tolerates typos, uses the previous word's language, and fixes short words retroactively (`z ghbdtn` becomes `я привет`).
 - Never touches URLs, file paths, e-mail addresses or code identifiers.

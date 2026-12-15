@@ -20,6 +20,8 @@ Seven languages, on-device learning, no telemetry. Rust core, native SwiftUI app
 
 [**Download for macOS**](https://github.com/vengeoff/tab-switcher/releases/latest) · [Windows beta](#windows-beta) · [Website](https://vengeoff.github.io/tab-switcher/)
 
+<sub>A project by <a href="https://tabdev.ru">TabDev</a></sub>
+
 </div>
 
 ## See it work

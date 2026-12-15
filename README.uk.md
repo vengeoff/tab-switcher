@@ -20,6 +20,8 @@
 
 [**Завантажити для macOS**](https://github.com/vengeoff/tab-switcher/releases/latest) · [Windows (бета)](#windows-beta) · [Вебсайт](https://vengeoff.github.io/tab-switcher/)
 
+<sub>Проєкт студії <a href="https://tabdev.ru">TabDev</a></sub>
+
 </div>
 
 ## Як це працює

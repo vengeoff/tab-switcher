@@ -20,6 +20,8 @@ Sieben Sprachen, Lernen auf dem Gerät, keine Telemetrie. Rust-Kern, native Swif
 
 [**Für macOS herunterladen**](https://github.com/vengeoff/tab-switcher/releases/latest) · [Windows (Beta)](#windows-beta) · [Website](https://vengeoff.github.io/tab-switcher/)
 
+<sub>Ein Projekt von <a href="https://tabdev.ru">TabDev</a></sub>
+
 </div>
 
 ## So sieht das aus
