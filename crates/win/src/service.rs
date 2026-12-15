@@ -245,7 +245,9 @@ impl Inner {
         // key-ups meanwhile are held and replayed after the restore.
         // shortcut: a key-up bypassing a full queue (QUEUE) or a BUSY_MS timeout lands before
         // the restore and leaves the modifier down until pressed again; track it if seen.
-        let (up, restore) = inject::release(|vk| mods.has(vk));
+        // Also requiring the async state keeps a missed key-up in `mods` from being restored.
+        let (up, restore) =
+            inject::release(|vk| mods.has(vk) && unsafe { GetAsyncKeyState(vk.into()) } < 0);
         let mut strokes = up;
         strokes.extend(inject::strokes(&steps, None));
         strokes.extend(restore);
