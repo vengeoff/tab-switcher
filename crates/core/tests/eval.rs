@@ -2,7 +2,7 @@
 //! Run with `cargo test --release -p tabswitcher-core --test eval -- --nocapture` for the table.
 use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
-use tabswitcher_core::detect::{Ctx, Detector, Evidence};
+use tabswitcher_core::detect::{Ctx, Detector, Evidence, PairMode, pair_mode};
 use tabswitcher_core::layout::{KeyMap, Lang};
 
 /// Default exception lists, as on a fresh install.
@@ -172,4 +172,146 @@ fn eval() {
         [0, 0],
         "early switch on a word that must be kept"
     );
+}
+
+/// Per-pair and multi-candidate eval on `tests/data/eval-<a>-<b>.tsv` and
+/// `eval-multi-<a>-<b>-<c>.tsv` (`build-models gen-eval ... a:b`), over `KeyMap::mac`. Label:
+/// `keep` or the intended language; a switch to any other language is a false switch. Pair
+/// files are measured ungated, so the table backs `pair_mode`; multi files never switch to a
+/// `ManualOnly` partner, as the engine does: its reading competes but cannot win. Fails only for an `Auto` pair below the bar.
+#[test]
+fn pairs() {
+    let ev = Defaults::load();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|f| f.starts_with("eval-") && f.ends_with(".tsv"))
+        .collect();
+    files.sort();
+    println!(
+        "{:<26} {:>5} {:>6} {:>9} {:>7} {:>6}  mode",
+        "file", "rows", "exp_sw", "precision", "recall", "early"
+    );
+    let mut failed = Vec::new();
+    for f in &files {
+        let langs: Vec<Lang> = f[5..f.len() - 4]
+            .split('-')
+            .filter(|c| *c != "multi")
+            .map(|c| Lang::from_code(c).unwrap())
+            .collect();
+        let multi = langs.len() > 2;
+        let km = KeyMap::mac(&langs);
+        let mut det = Detector::embedded(&langs);
+        det.set_keymap(km.clone());
+        let (mut t, mut early_false, mut wrong) = (Tally::default(), 0, Vec::new());
+        for line in std::fs::read_to_string(dir.join(f)).unwrap().lines() {
+            let c: Vec<&str> = line.split('\t').collect();
+            let (l, typed, want) = (Lang::from_code(c[0]).unwrap(), c[1], Lang::from_code(c[2]));
+            // A word meant in a `ManualOnly` partner is the hotkey's job: keep is right.
+            let want = want.filter(|&w| !multi || pair_mode(l, w) == PairMode::Auto);
+            let readings: Vec<(Lang, String)> = langs
+                .iter()
+                .filter(|&&o| o != l)
+                .map(|&o| (o, km.convert(typed, l, o)))
+                .collect();
+            let cands: Vec<(Lang, &str)> = readings.iter().map(|(o, r)| (*o, r.as_str())).collect();
+            let auto = |g: &Lang| !multi || pair_mode(l, *g) == PairMode::Auto;
+            let got = det
+                .decide(typed, l, &cands, &ev, "", Ctx::default())
+                .filter(auto);
+            if typed.chars().count() >= 3 {
+                t.0 += (want.is_some() && got == want) as u32;
+                t.1 += (got.is_some() && got != want) as u32;
+                t.2 += want.is_some() as u32;
+                t.3 += 1;
+                if got != want {
+                    wrong.push(format!("{l:?}\t{typed}\twant {want:?}, got {got:?}"));
+                }
+            }
+            // The engine has no early switch next to a `ManualOnly` partner.
+            if want.is_some() || langs.iter().any(|&o| o != l && !auto(&o)) {
+                continue;
+            }
+            let chars: Vec<char> = typed.chars().collect();
+            'ctx: for prev in [None, cands.first().map(|c| c.0)] {
+                let ctx = Ctx {
+                    prev,
+                    ..Ctx::default()
+                };
+                for n in 3..chars.len() {
+                    let tp: String = chars[..n].iter().collect();
+                    let rp: Vec<(Lang, String)> = cands
+                        .iter()
+                        .map(|&(o, _)| (o, km.convert(&tp, l, o)))
+                        .collect();
+                    let cp: Vec<(Lang, &str)> = rp.iter().map(|(o, r)| (*o, r.as_str())).collect();
+                    if det
+                        .decide_prefix(&tp, l, &cp, &ev, ctx)
+                        .filter(auto)
+                        .is_some()
+                    {
+                        early_false += 1;
+                        wrong.push(format!("{l:?}\t{tp}…\tearly switch in {typed}"));
+                        continue 'ctx;
+                    }
+                }
+            }
+        }
+        let mode = if multi {
+            "-".to_string()
+        } else {
+            format!("{:?}", pair_mode(langs[0], langs[1]))
+        };
+        println!(
+            "{f:<26} {:>5} {:>6} {:>9.4} {:>7.4} {early_false:>6}  {mode}",
+            t.3,
+            t.2,
+            t.precision(),
+            t.recall()
+        );
+        for w in wrong.iter().take(15) {
+            println!("    {w}");
+        }
+        if mode == "Auto" && (t.precision() < 0.995 || t.recall() < 0.95 || early_false > 0) {
+            failed.push(f.clone());
+        }
+    }
+    // decide latency with 2, 3 and 4 active languages: every other language is a candidate.
+    let rows: Vec<(Lang, &str)> = include_str!("data/eval.tsv")
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (Lang::from_code(f[0]).unwrap(), f[1])
+        })
+        .collect();
+    let all = [Lang::En, Lang::Ru, Lang::Uk, Lang::De];
+    for n in 2..=4 {
+        let langs = &all[..n];
+        let km = KeyMap::mac(langs);
+        let mut det = Detector::embedded(langs);
+        det.set_keymap(km.clone());
+        let mut ns: Vec<u128> = rows
+            .iter()
+            .map(|&(l, typed)| {
+                let readings: Vec<(Lang, String)> = langs
+                    .iter()
+                    .filter(|&&o| o != l)
+                    .map(|&o| (o, km.convert(typed, l, o)))
+                    .collect();
+                let cands: Vec<(Lang, &str)> =
+                    readings.iter().map(|(o, r)| (*o, r.as_str())).collect();
+                let t = Instant::now();
+                det.decide(typed, l, &cands, &ev, "", Ctx::default());
+                t.elapsed().as_nanos()
+            })
+            .collect();
+        ns.sort_unstable();
+        let p99 = ns[ns.len() * 99 / 100] as f64 / 1e3;
+        println!("decide p99 with {n} languages: {p99:.2} µs");
+        if !cfg!(debug_assertions) {
+            assert!(p99 <= 100.0, "decide p99 {p99:.2} µs with {n} languages");
+        }
+    }
+    assert!(failed.is_empty(), "Auto pairs below the bar: {failed:?}");
 }

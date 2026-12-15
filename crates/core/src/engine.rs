@@ -1,4 +1,4 @@
-use crate::detect::{Ctx, Detector, Evidence, clean};
+use crate::detect::{Ctx, Detector, Evidence, PairMode, clean, pair_mode};
 use crate::layout::{KeyMap, Lang, MAX_LANGS, Script};
 use crate::settings::Settings;
 
@@ -205,6 +205,11 @@ fn cands<'a>(w: &Word, readings: &'a [(Lang, String)]) -> ([(Lang, &'a str); MAX
         n += 1;
     }
     (c, n)
+}
+
+/// A `ManualOnly` partner's reading competes in `decide` but never wins: hotkey only.
+fn auto(from: Lang, to: Lang) -> bool {
+    pair_mode(from, to) == PairMode::Auto
 }
 
 /// Lowercase form for learning (outer punctuation stripped); None unless it is a letters-only word.
@@ -536,6 +541,8 @@ impl Engine {
             && p.early_switch.unwrap_or(s.early_switch)
             && !self.cur.switched
             && self.cur.len() > 3
+            // A word of a `ManualOnly` partner (`інте` on the RU layout) reads as garbage here.
+            && self.keymap.langs().iter().all(|&o| o == self.cur.lang || auto(self.cur.lang, o))
         {
             fill(&self.keymap, &self.cur, &mut self.readings);
             let (c, n) = cands(&self.cur, &self.readings);
@@ -626,7 +633,7 @@ impl Engine {
                     app,
                     ctx(self.ctx, p.strict),
                 )
-                .filter(|&l| token_ok(self.glue, l))
+                .filter(|&l| token_ok(self.glue, l) && auto(w.lang, l))
         } else {
             None
         };
@@ -662,14 +669,17 @@ impl Engine {
             (here, replace(delete, f, None))
         } else if self.settings.hint && !w.switched && self.glue == 0 {
             let (c, n) = cands(w, &self.readings);
-            let hint = self.detector.hint(
-                &w.typed,
-                w.lang,
-                &c[..n],
-                &*self.user,
-                app,
-                ctx(self.ctx, p.strict),
-            );
+            let hint = self
+                .detector
+                .hint(
+                    &w.typed,
+                    w.lang,
+                    &c[..n],
+                    &*self.user,
+                    app,
+                    ctx(self.ctx, p.strict),
+                )
+                .filter(|&l| auto(w.lang, l));
             (here, hint.map_or(Action::None, Action::Hint))
         } else {
             (here, Action::None)
@@ -869,6 +879,35 @@ mod tests {
         // Option+2 types no letter: a shortcut, the word is gone.
         e.on_key(k(19, true), Pl, APP);
         assert_eq!(e.on_convert_last(Pl), Action::None);
+    }
+
+    #[test]
+    fn manual_only_pair_waits_for_the_hotkey() {
+        let km = KeyMap::mac(&[Ru, Uk]);
+        let det = Detector::embedded(&[Ru, Uk]);
+        let c = [(Uk, "привіт")];
+        // The detector alone would switch; RU/UK is `ManualOnly`.
+        let ev = Stub::default();
+        assert_eq!(
+            det.decide("привыт", Ru, &c, &ev, APP, Ctx::default()),
+            Some(Uk)
+        );
+        let mut e = Engine::new(
+            km.clone(),
+            det,
+            Settings::default(),
+            Box::new(Stub::default()),
+        );
+        for ch in "привыт ".chars() {
+            let (keycode, shift) = km.key_for(Ru, ch).unwrap_or((49, false));
+            let k = KeyInput {
+                keycode,
+                shift,
+                ..KeyInput::default()
+            };
+            assert_eq!(e.on_key(k, Ru, APP), Action::None);
+        }
+        assert_eq!(e.on_convert_last(Ru), rep(7, "привіт ", Some(Uk), false));
     }
 
     #[test]

@@ -180,6 +180,23 @@ pub struct Ctx {
     pub strict: bool,
 }
 
+/// Whether a pair of layouts switches on its own or only by the hotkey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairMode {
+    Auto,
+    ManualOnly,
+}
+
+/// From the per-pair table of `tests/eval.rs` (docs/eval.md), reviewed by hand: `Auto` only for
+/// a pair at the bar (precision >= 99.5%, recall >= 95%, no false early switch).
+pub fn pair_mode(a: Lang, b: Lang) -> PairMode {
+    use Lang::*;
+    match (a.min(b), a.max(b)) {
+        (En, Ru) | (En, Uk) | (En, Be) | (Ru, De) | (Ru, Pl) => PairMode::Auto,
+        _ => PairMode::ManualOnly,
+    }
+}
+
 /// User-specific evidence; implemented by learn::UserData in Task 7. Default impl = no evidence.
 pub trait Evidence {
     fn is_exception(&self, _word_lower: &str) -> bool {

@@ -76,6 +76,20 @@ fn ranked(text: &str, l: Lang) -> Vec<(String, u64)> {
     v
 }
 
+/// FrequencyWords list and/or Wikipedia counts: both are `word count` lines, so
+/// concatenation sums them.
+fn corpus_text(corpus: &str, l: Lang) -> String {
+    let read =
+        |kind: &str| fs::read_to_string(Path::new(corpus).join(format!("{}_{kind}.txt", l.code())));
+    let (full, wiki) = (read("full"), read("wiki"));
+    assert!(
+        full.is_ok() || wiki.is_ok(),
+        "{}: no corpus in {corpus}",
+        l.code()
+    );
+    full.unwrap_or_default() + &wiki.unwrap_or_default()
+}
+
 /// Top words by count, sorted by word for the fst builder.
 fn parse(text: &str, l: Lang) -> Vec<(String, u64)> {
     let mut v = ranked(text, l);
@@ -277,6 +291,11 @@ fn main() {
     {
         return gen_eval::run(corpus, assets, out);
     }
+    if let [_, cmd, corpus, assets, out, langs] = &args[..]
+        && cmd == "gen-eval"
+    {
+        return gen_eval::pairs(corpus, assets, out, langs);
+    }
     if let [_, cmd, tatoeba, out] = &args[..]
         && cmd == "gen-sentences"
     {
@@ -290,6 +309,7 @@ fn main() {
     let [_, corpus, out, codes @ ..] = &args[..] else {
         eprintln!("usage: build-models <corpus> <out-dir> [codes...]  (default: all)");
         eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv>");
+        eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv> <a:b[:c]>");
         eprintln!("       build-models gen-sentences <tatoeba-dir> <out-dir>");
         eprintln!("       build-models count-wiki <code> <dump.xml.bz2> <out.txt>");
         eprintln!("       build-models impossible <code> <model.dict.fst>");
@@ -302,17 +322,7 @@ fn main() {
         .filter(|l| codes.is_empty() || codes.iter().any(|c| c == l.code()))
     {
         let code = l.code();
-        // FrequencyWords list and/or Wikipedia counts: both are `word count` lines, so
-        // concatenation sums them.
-        let read =
-            |kind: &str| fs::read_to_string(Path::new(corpus).join(format!("{code}_{kind}.txt")));
-        let (full, wiki) = (read("full"), read("wiki"));
-        assert!(
-            full.is_ok() || wiki.is_ok(),
-            "{code}: no corpus in {corpus}"
-        );
-        let text = full.unwrap_or_default() + &wiki.unwrap_or_default();
-        let words = parse(&text, l);
+        let words = parse(&corpus_text(corpus, l), l);
         let dict = Path::new(out).join(format!("{code}.dict.fst"));
         let tri = Path::new(out).join(format!("{code}.tri.fst"));
         let (a, b) = (

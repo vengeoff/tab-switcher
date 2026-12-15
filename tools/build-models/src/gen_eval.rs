@@ -210,11 +210,7 @@ fn other(l: Lang) -> Lang {
 
 pub fn run(corpus: &str, assets: &str, out: &str) {
     let km = KeyMap::us_russian();
-    let dict = |l: Lang| {
-        let p = Path::new(assets).join(format!("models/{}.dict.fst", l.code()));
-        fst::Map::new(fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
-    };
-    let dicts = [dict(Lang::En), dict(Lang::Ru)];
+    let dicts = [load_dict(assets, Lang::En), load_dict(assets, Lang::Ru)];
     let count = |l: Lang, w: &str| dicts[l as usize].get(w);
     let in_dict = |l: Lang, w: &str| count(l, w).is_some();
     // Wrong-layout `typed` of a word seen `intended` times.
@@ -310,4 +306,222 @@ pub fn sentences(tatoeba: &str, out: &str) {
             p.display()
         );
     }
+}
+
+const PAIR_DICT_N: usize = 1_000;
+const PAIR_HELD_N: usize = 500;
+
+/// Everyday words, names and apostrophe/diacritic forms per language, for `pairs`.
+const HAND_WORDS: &[(&str, &[&str])] = &[
+    (
+        "en",
+        &[
+            "hello", "thanks", "please", "sorry", "today", "tomorrow", "weather", "friend",
+            "London", "Google", "email", "meeting", "coffee", "window", "keyboard",
+        ],
+    ),
+    (
+        "ru",
+        &[
+            "привет",
+            "спасибо",
+            "пожалуйста",
+            "сегодня",
+            "завтра",
+            "погода",
+            "друг",
+            "Москва",
+            "встреча",
+            "кофе",
+            "окно",
+            "клавиатура",
+            "хорошо",
+            "извините",
+            "работа",
+        ],
+    ),
+    (
+        "uk",
+        &[
+            "привіт",
+            "дякую",
+            "будь",
+            "сьогодні",
+            "завтра",
+            "погода",
+            "друже",
+            "Київ",
+            "зустріч",
+            "кава",
+            "вікно",
+            "клавіатура",
+            "добре",
+            "вибачте",
+            "робота",
+            "п'ять",
+            "з'їсти",
+            "ґанок",
+            "їжак",
+            "гривня",
+        ],
+    ),
+    (
+        "be",
+        &[
+            "прывітанне",
+            "дзякуй",
+            "калі",
+            "сёння",
+            "заўтра",
+            "надвор'е",
+            "сябар",
+            "Мінск",
+            "сустрэча",
+            "кава",
+            "акно",
+            "добра",
+            "прабачце",
+            "праца",
+            "ўсё",
+        ],
+    ),
+    (
+        "kk",
+        &[
+            "сәлем",
+            "рахмет",
+            "кешіріңіз",
+            "бүгін",
+            "ертең",
+            "ауа",
+            "дос",
+            "Алматы",
+            "кездесу",
+            "кофе",
+            "терезе",
+            "жақсы",
+            "жұмыс",
+            "қазақ",
+            "өте",
+        ],
+    ),
+    (
+        "de",
+        &[
+            "hallo",
+            "danke",
+            "bitte",
+            "heute",
+            "morgen",
+            "Wetter",
+            "Freund",
+            "Berlin",
+            "Treffen",
+            "Kaffee",
+            "Fenster",
+            "Tastatur",
+            "gut",
+            "Entschuldigung",
+            "Arbeit",
+            "schön",
+            "über",
+            "Straße",
+            "Mädchen",
+        ],
+    ),
+    (
+        "pl",
+        &[
+            "cześć",
+            "dziękuję",
+            "proszę",
+            "dzisiaj",
+            "jutro",
+            "pogoda",
+            "przyjaciel",
+            "Warszawa",
+            "spotkanie",
+            "kawa",
+            "okno",
+            "klawiatura",
+            "dobrze",
+            "przepraszam",
+            "praca",
+            "mówić",
+            "łódź",
+        ],
+    ),
+];
+
+fn load_dict(assets: &str, l: Lang) -> fst::Map<Vec<u8>> {
+    let p = Path::new(assets).join(format!("models/{}.dict.fst", l.code()));
+    fst::Map::new(fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
+}
+
+/// `gen-eval <corpus> <assets> <out.tsv> <a:b[:c]>`: rows for `crates/core/tests/eval.rs`
+/// over `KeyMap::mac` (layouts dumped from a Mac). Same sampling and label rule as `run`, with
+/// `PAIR_DICT_N` + `PAIR_HELD_N` source words per language; label `keep` or the intended
+/// language's code. A source word gives a keep row and a wrong-layout row per other language,
+/// except when a letter has no base-level key (Polish letters sit on Option) or the reading
+/// equals the word (shared Cyrillic keys: nothing to switch). `held` drops a word whose reading
+/// in any other language is a dictionary word. Hand rows: `HAND_WORDS`, same label rule.
+pub fn pairs(corpus: &str, assets: &str, out: &str, langs: &str) {
+    let langs: Vec<Lang> = langs.split(':').map(lang_of).collect();
+    let km = KeyMap::mac(&langs);
+    let dicts: Vec<_> = langs.iter().map(|&l| load_dict(assets, l)).collect();
+    let count = |l: Lang, w: &str| dicts[langs.iter().position(|&x| x == l).unwrap()].get(w);
+    let in_dict = |l: Lang, w: &str| count(l, w).is_some();
+    let mut tsv = String::new();
+    let mut state = SEED;
+    for &l in &langs {
+        let others: Vec<Lang> = langs.iter().copied().filter(|&o| o != l).collect();
+        let mut emit = |w: &str, intended: u64, src: &str| {
+            writeln!(tsv, "{}\t{w}\tkeep\t{src}", l.code()).unwrap();
+            if !w.chars().all(|c| km.key_for(l, c).is_some()) {
+                return;
+            }
+            for &o in &others {
+                let r = km.convert(w, l, o);
+                let label = match count(o, &r.to_lowercase()) {
+                    Some(c) if intended < c.saturating_mul(FREQ_RATIO) => "keep",
+                    _ => l.code(),
+                };
+                if r != w {
+                    writeln!(tsv, "{}\t{r}\t{label}\t{src}", o.code()).unwrap();
+                }
+            }
+        };
+        let words = ranked(&crate::corpus_text(corpus, l), l);
+        for (src, ranks, n) in [
+            ("dict", DICT_RANKS, PAIR_DICT_N),
+            ("held", HELD_RANKS, PAIR_HELD_N),
+        ] {
+            let ranks = ranks.start.min(words.len())..ranks.end.min(words.len());
+            let picked: Vec<_> = shuffled(ranks, &mut state)
+                .into_iter()
+                .map(|i| (words[i].0.as_str(), words[i].1))
+                .filter(|&(w, _)| {
+                    src == "dict"
+                        || !(in_dict(l, w)
+                            || others.iter().any(|&o| in_dict(o, &km.convert(w, l, o))))
+                })
+                .take(n)
+                .collect();
+            for (w, n) in picked {
+                emit(w, n, src);
+            }
+        }
+        let hand = HAND_WORDS.iter().find(|h| h.0 == l.code()).unwrap().1;
+        for w in hand {
+            emit(w, count(l, &w.to_lowercase()).unwrap_or(0), "hand");
+        }
+        let p = Path::new(assets).join(format!("defaults/exceptions-{}.txt", l.code()));
+        for w in fs::read_to_string(&p).unwrap_or_default().lines() {
+            if !w.is_empty() {
+                writeln!(tsv, "{}\t{w}\tkeep\tdefault", l.code()).unwrap();
+            }
+        }
+    }
+    fs::write(out, &tsv).unwrap();
+    println!("{} rows -> {out}", tsv.lines().count());
 }

@@ -190,6 +190,32 @@ Over the dictionaries (3+ letters, a typed dictionary word against a dictionary 
 
 `start_right` is unchanged (0 broken). `wrong` falls by 50 on `start_wrong`: fewer words missed at the start of a sentence leave fewer later words in the wrong layout. Hints (off by default) on `start_wrong` drop from 46 (43 right) to 5 (2 right) for the same reason: most missed words they flagged are now typed after a fixed word. Word-level eval: precision 1.0000, recall 0.9797 (`rtu'` → `кегэ` now fixed, `ину` missed); early switches 787 true, 0 false.
 
+## Per pair (Task 32)
+
+`build-models gen-eval <corpus> assets <out.tsv> a:b` writes `crates/core/tests/data/eval-a-b.tsv` over `KeyMap::mac` (layouts dumped from a Mac with `cargo run -p tabswitcher-mac --example dump_layouts`). It samples 1 000 dictionary words (ranks 1–100k) and 500 held-out words (ranks 200k–300k) per language. It adds the default exceptions (en, ru) and 15–20 hand words per language. A word gives a keep row and, per other language, a wrong-layout row labelled with the intended language. The wrong-layout row is skipped when the reading equals the word, or when a letter needs Option. `tests/eval.rs` (`pairs`) measures pair files ungated (words of 3+ letters). `pair_mode` in detect.rs is set from this table: `Auto` only at precision >= 0.995, recall >= 0.95, and no false early switch.
+
+| file | rows | exp_sw | precision | recall | early false | pair_mode |
+|---|---:|---:|---:|---:|---:|---|
+| eval.tsv (en/ru) | — | — | 1.0000 | 0.9797 | 0 | Auto |
+| eval-en-uk | 6 351 | 3 014 | 0.9990 | 0.9595 | 0 | Auto |
+| eval-en-be | 6 347 | 3 008 | 1.0000 | 0.9711 | 0 | Auto |
+| eval-en-kk | 6 353 | 3 019 | 0.9980 | 0.6668 | 0 | ManualOnly |
+| eval-en-de | 4 069 | 725 | 0.9960 | 0.6952 | 0 | ManualOnly |
+| eval-en-pl | 3 336 | 0 | 1.0000 | — | 0 | ManualOnly |
+| eval-ru-uk | 3 982 | 757 | 0.9980 | 0.6631 | 0 | ManualOnly |
+| eval-ru-be | 4 718 | 1 420 | 1.0000 | 0.7085 | 0 | ManualOnly |
+| eval-ru-kk | 4 193 | 986 | 0.8889 | 0.0243 | 0 | ManualOnly |
+| eval-ru-de | 6 235 | 3 024 | 1.0000 | 0.9821 | 0 | Auto |
+| eval-ru-pl | 5 639 | 2 426 | 0.9996 | 0.9819 | 0 | Auto |
+| eval-multi-en-ru-uk | 11 878 | 6 032 | 0.9985 | 0.6716 | 0 | — |
+
+- en/pl: the Polish Pro base level is the US layout, so no reading differs. Polish letters sit on Option, and there is nothing to detect. The pair is hotkey-only by construction.
+- en/kk: English words typed on the Kazakh layout read as plausible Kazakh. The Kazakh model is built from a small corpus that is full of Russian loanwords. ru/kk: the Russian letters sit on the same keys in both layouts. Only Kazakh-specific letters differ, and they land on the RU digit row.
+- en/de: QWERTZ differs from QWERTY only on y/z and punctuation, so few readings differ and most are not words.
+- ru/uk and ru/be: most readings differ by one letter (`ы`/`і`), and both are plausible.
+- Multi en/ru/uk: a `ManualOnly` partner's reading competes in `decide` but never wins. The engine does not early-switch while a `ManualOnly` partner of the typed layout is active. Labels meant for a `ManualOnly` partner count as keep. Recall is low because an English word typed on RU or UK often reads the same in both (`ghbdtn`: `привет`). With no previous-word context, the `MULTI_MARGIN` tie keeps it. The previous word's language breaks the tie in the engine (`ctx.prev`). `MULTI_MARGIN` 0.4/0.2/0.0 gives precision 0.9961/0.9916/0.8952, so it stays at 0.8.
+- `decide` p99 with every other active language as a candidate, over `eval.tsv`, release build: 26.8 µs (en, ru), 53.6 µs (+uk), 62.5 µs (+de). The assertion is <= 100 µs.
+
 ## Assertions
 
 Recall: every `start_wrong`, `mixed` and `typo` row of the current table is a bar, at most 0.005 below it (`BASELINE` in `eval_engine.rs`). Precision as broken counts: 0 on every slice of `start_right`, `start_wrong` and `mixed` (Global Constraints: `broken = 0` on tokens; the Task 18 baseline broke 3), at most `TYPO_BROKEN` = 12 on `typo` (typos in the right layout that switch to junk). A change that raises recall updates `BASELINE` and this table.
