@@ -92,6 +92,7 @@ impl LangModel {
             Lang::Uk => model!("uk"),
             Lang::Be => model!("be"),
             Lang::Kk => model!("kk"),
+            Lang::De => model!("de"),
             #[cfg(test)]
             Lang::Xx => model!("ru"),
         };
@@ -259,6 +260,7 @@ fn impossible(w: &str, lang: Lang) -> bool {
         Lang::Uk => w.starts_with('ь'),
         Lang::Be => w.starts_with(['ь', 'ы']),
         Lang::Kk => w.starts_with(['ё', 'ъ', 'ь', 'ң']),
+        Lang::De => w.starts_with('ß'),
         #[cfg(test)]
         Lang::Xx => impossible(w, Lang::Ru),
         Lang::En => w.chars().count() >= 5 && !w.contains(['a', 'e', 'i', 'o', 'u', 'y']),

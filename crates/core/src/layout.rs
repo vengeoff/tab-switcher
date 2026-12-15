@@ -10,6 +10,7 @@ pub enum Lang {
     Uk,
     Be,
     Kk,
+    De,
     /// Test-only copy of Ru (same model, alphabet and script): a third language for multi-candidate tests.
     #[cfg(test)]
     Xx,
@@ -23,7 +24,7 @@ pub enum Script {
 
 impl Lang {
     /// Every shipped language; `ALL[i] as usize == i`, so `Lang as usize` indexes per-language tables.
-    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru, Lang::Uk, Lang::Be, Lang::Kk];
+    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru, Lang::Uk, Lang::Be, Lang::Kk, Lang::De];
 
     /// ISO 639-1.
     pub fn code(self) -> &'static str {
@@ -33,6 +34,7 @@ impl Lang {
             Lang::Uk => "uk",
             Lang::Be => "be",
             Lang::Kk => "kk",
+            Lang::De => "de",
             #[cfg(test)]
             Lang::Xx => "xx",
         }
@@ -44,7 +46,7 @@ impl Lang {
 
     pub fn script(self) -> Script {
         match self {
-            Lang::En => Script::Latin,
+            Lang::En | Lang::De => Script::Latin,
             Lang::Ru | Lang::Uk | Lang::Be | Lang::Kk => Script::Cyrillic,
             #[cfg(test)]
             Lang::Xx => Script::Cyrillic,
@@ -62,6 +64,7 @@ impl Lang {
             }
             Lang::Be => (ru() && !matches!(c, 'и' | 'щ' | 'ъ')) || matches!(c, 'і' | 'ў'),
             Lang::Kk => ru() || matches!(c, 'ә' | 'ғ' | 'қ' | 'ң' | 'ө' | 'ұ' | 'ү' | 'һ' | 'і'),
+            Lang::De => c.is_ascii_lowercase() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß'),
             #[cfg(test)]
             Lang::Xx => Lang::Ru.is_letter(c),
         }
@@ -184,7 +187,7 @@ impl KeyMap {
     }
 
     /// Fixtures matching the macOS layouts of `langs`: ABC, Russian, Ukrainian-PC, Byelorussian,
-    /// Kazakh.
+    /// Kazakh, German.
     pub fn mac(langs: &[Lang]) -> KeyMap {
         let rows = |l| match l {
             Lang::En => US,
@@ -192,6 +195,7 @@ impl KeyMap {
             Lang::Uk => UK_MAC,
             Lang::Be => BE_MAC,
             Lang::Kk => KK_MAC,
+            Lang::De => DE_MAC,
             #[cfg(test)]
             Lang::Xx => RU_MAC,
         };
@@ -550,6 +554,59 @@ const KK_MAC: &[Row] = &[
     (47, 'ю', 'Ю'),
     (50, '[', ']'),
 ];
+
+// com.apple.keylayout.German: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type, `examples/dump_layouts.rs`).
+const DE_MAC: &[Row] = &[
+    (0, 'a', 'A'),
+    (1, 's', 'S'),
+    (2, 'd', 'D'),
+    (3, 'f', 'F'),
+    (4, 'h', 'H'),
+    (5, 'g', 'G'),
+    (6, 'y', 'Y'),
+    (7, 'x', 'X'),
+    (8, 'c', 'C'),
+    (9, 'v', 'V'),
+    (10, '^', '°'),
+    (11, 'b', 'B'),
+    (12, 'q', 'Q'),
+    (13, 'w', 'W'),
+    (14, 'e', 'E'),
+    (15, 'r', 'R'),
+    (16, 'z', 'Z'),
+    (17, 't', 'T'),
+    (18, '1', '!'),
+    (19, '2', '"'),
+    (20, '3', '§'),
+    (21, '4', '$'),
+    (22, '6', '&'),
+    (23, '5', '%'),
+    (24, '´', '`'),
+    (25, '9', ')'),
+    (26, '7', '/'),
+    (27, 'ß', '?'),
+    (28, '8', '('),
+    (29, '0', '='),
+    (30, '+', '*'),
+    (31, 'o', 'O'),
+    (32, 'u', 'U'),
+    (33, 'ü', 'Ü'),
+    (34, 'i', 'I'),
+    (35, 'p', 'P'),
+    (37, 'l', 'L'),
+    (38, 'j', 'J'),
+    (39, 'ä', 'Ä'),
+    (40, 'k', 'K'),
+    (41, 'ö', 'Ö'),
+    (42, '#', '\''),
+    (43, ',', ';'),
+    (44, '-', '_'),
+    (45, 'n', 'N'),
+    (46, 'm', 'M'),
+    (47, '.', ':'),
+    (50, '<', '>'),
+];
+
 // TODO(Task 40): Windows equivalents (Ukrainian Enhanced, Belarusian, Kazakh, German, Polish Programmers).
 
 #[cfg(test)]
@@ -622,7 +679,7 @@ mod tests {
             assert_eq!(l as usize, i);
             assert_eq!(Lang::from_code(l.code()), Some(l));
         }
-        assert_eq!(Lang::from_code("de"), None);
+        assert_eq!(Lang::from_code("fr"), None);
         assert_eq!(Lang::from_code("EN"), None);
         assert!(Lang::Ru.is_letter('ё') && !Lang::Ru.is_letter('Ё') && !Lang::En.is_letter('я'));
         let km = KeyMap::new(&[(Lang::Ru, RU_MAC), (Lang::En, US)]);
@@ -641,11 +698,13 @@ mod tests {
                 assert!(km.key_for(l, c).is_some(), "{l:?} {c}");
             }
         }
-        let km = KeyMap::mac(&[Lang::En, Lang::Uk, Lang::Be, Lang::Kk]);
+        let km = KeyMap::mac(&[Lang::En, Lang::Uk, Lang::Be, Lang::Kk, Lang::De]);
         let c = |s, l| km.convert(s, Lang::En, l);
         assert_eq!(c("ghbdsn", Lang::Uk), "привіт");
         assert_eq!(c("lpzreq", Lang::Be), "дзякуй");
         assert_eq!(c("c2ktv", Lang::Kk), "сәлем");
+        assert_eq!(c("[ber", Lang::De), "über");
+        assert_eq!(c("Zes", Lang::De), "Yes");
     }
 
     #[test]

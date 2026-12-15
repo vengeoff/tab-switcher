@@ -147,6 +147,7 @@ impl Sources {
         let preferred = |lang| match lang {
             Lang::En => &["com.apple.keylayout.ABC", "com.apple.keylayout.US"][..],
             Lang::Ru => &["com.apple.keylayout.Russian"][..],
+            Lang::De => &["com.apple.keylayout.German"][..],
             _ => &[][..],
         };
         let pick = |lang: Lang| {

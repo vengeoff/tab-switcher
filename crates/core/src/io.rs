@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn learned_rules() {
         let text =
-            "word,lang,count\nПривет,ru,3\nhello,EN,2\nbad,de,1\nx,en,-1\ny,en\nhello,en,9\n";
+            "word,lang,count\nПривет,ru,3\nhello,EN,2\nbad,fr,1\nx,en,-1\ny,en\nhello,en,9\n";
         let (l, r) = read_learned(text);
         assert_eq!(
             l,
