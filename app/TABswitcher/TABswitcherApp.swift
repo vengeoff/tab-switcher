@@ -36,8 +36,15 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: model.symbol)
-            .accessibilityLabel(model.statusText)
+        Group {
+            // Low-confidence hint: the layout the last word may belong in.
+            if let hint = model.hint {
+                Text(hint.uppercased())
+            } else {
+                Image(systemName: model.symbol)
+            }
+        }
+        .accessibilityLabel(model.statusText)
             .task {
                 if !model.running {
                     openWindow(id: "onboarding")

@@ -23,6 +23,9 @@ pub enum Action {
         switch_to: Option<Lang>,
         repost: bool,
     },
+    /// Low-confidence hint (Task 29): the finished word was kept, but it may be in the wrong
+    /// layout; `Lang` is the other one. The text is not changed: the key goes through.
+    Hint(Lang),
 }
 
 /// A correction counted for the adaptive thresholds (Task 28).
@@ -630,6 +633,17 @@ impl Engine {
             }
             w.typed.clone_from(&f);
             (here, replace(delete, f, None))
+        } else if self.settings.hint && !w.switched && self.glue == 0 {
+            let (c, n) = cands(w, &self.readings);
+            let hint = self.detector.hint(
+                &w.typed,
+                w.lang,
+                &c[..n],
+                &*self.user,
+                app,
+                ctx(self.ctx, p.strict),
+            );
+            (here, hint.map_or(Action::None, Action::Hint))
         } else {
             (here, Action::None)
         };
@@ -1092,6 +1106,18 @@ mod tests {
                 (Ru, En, Switch)
             ]
         );
+    }
+
+    #[test]
+    fn hint_on_a_near_miss_only_when_enabled() {
+        for on in [false, true] {
+            let mut s = Sim::new(|s| (s.early_switch, s.hint) = (false, on), Stub::default());
+            s.layout = Ru;
+            let want = if on { Action::Hint(En) } else { Action::None };
+            assert_eq!(s.typ("луфы ", Ru), with_last(none(5), want));
+            // A clear keep gets none.
+            assert_eq!(s.typ("привет ", Ru), none(7));
+        }
     }
 
     #[test]

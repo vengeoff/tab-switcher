@@ -41,6 +41,8 @@ pub enum Event {
     /// The current input source became one of the active layouts.
     Layout(Lang),
     Paused(bool),
+    /// Low-confidence hint: the word just finished may belong in layout `Lang` (Task 29).
+    Hint(Lang),
 }
 
 #[derive(Debug)]

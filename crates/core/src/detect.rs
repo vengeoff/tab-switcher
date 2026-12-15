@@ -21,6 +21,8 @@ const APP_BIAS: f32 = 0.5;
 const CTX_BIAS: f32 = 0.5;
 /// MARGIN grows by this in a strict app (terminals, code editors; Task 27).
 const STRICT_BIAS: f32 = 0.5;
+/// Low-confidence hint (Task 29): a kept word whose other reading wins by more than MARGIN - HINT_BAND.
+const HINT_BAND: f32 = 0.3;
 /// Several readings would switch: the best one wins only by this much `score` over the next.
 /// Not tuned yet: no shipped language pair shares a script.
 const MULTI_MARGIN: f32 = 0.8;
@@ -148,6 +150,8 @@ fn dict_score(count: u64) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Decision {
     Keep,
+    /// Kept, but the other reading came within HINT_BAND of the margin.
+    Hint,
     Switch,
 }
 
@@ -370,7 +374,7 @@ impl Detector {
         let (mut best, mut second, mut n, mut prev_ok) = (None, f32::NEG_INFINITY, 0, false);
         for &(l, o) in cands {
             if o == typed
-                || self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) == Decision::Keep
+                || self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) != Decision::Switch
             {
                 continue;
             }
@@ -396,6 +400,26 @@ impl Detector {
         } else {
             None
         }
+    }
+
+    /// Low-confidence hint (Task 29), for a word `decide` kept: the first reading that came
+    /// within HINT_BAND of switching. Same arguments as `decide`.
+    pub fn hint(
+        &self,
+        typed: &str,
+        typed_lang: Lang,
+        cands: &[(Lang, &str)],
+        ev: &dyn Evidence,
+        app: &str,
+        ctx: Ctx,
+    ) -> Option<Lang> {
+        cands
+            .iter()
+            .find(|&&(l, o)| {
+                o != typed
+                    && self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) == Decision::Hint
+            })
+            .map(|c| c.0)
     }
 
     /// `typed` in `typed_lang` against one reading `other` in `other_lang`.
@@ -474,12 +498,14 @@ impl Detector {
         let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang)
             + if ctx.strict { STRICT_BIAS } else { 0.0 }
             + ev.margin_adj(typed_lang, other_lang);
-        let wins = |st: f32| so >= MIN_OTHER && so - st > m;
+        let wins = |st: f32, m: f32| so >= MIN_OTHER && so - st > m;
         // Switch only if `so` beats both typed scores; the typed typo search runs only then.
-        if wins(self.score_clean(&t, t_ok, typed_lang) - stray_t)
-            && wins(near(&t, t_ok, tm, typed_lang) - stray_t)
-        {
+        let st = self.score_clean(&t, t_ok, typed_lang) - stray_t;
+        let near_t = || near(&t, t_ok, tm, typed_lang) - stray_t;
+        if wins(st, m) && wins(near_t(), m) {
             Switch
+        } else if tn >= 3 && wins(st, m - HINT_BAND) && wins(near_t(), m - HINT_BAND) {
+            Hint
         } else {
             Keep
         }
@@ -644,9 +670,13 @@ mod tests {
             ..Ctx::default()
         };
         let pair = |ctx| D.decide_pair("луфы", Ru, "keas", En, &NoEv, "", ctx);
-        assert_eq!(pair(Ctx::default()), Keep);
+        // Kept, a near miss.
+        assert_eq!(pair(Ctx::default()), Hint);
         assert_eq!(pair(prev(En)), Switch);
-        assert_eq!(pair(prev(Ru)), Keep);
+        assert_eq!(pair(prev(Ru)), Hint);
+        let hint = |t, o| D.hint(t, Ru, &[(En, o)], &NoEv, "", Ctx::default());
+        assert_eq!(hint("луфы", "keas"), Some(En));
+        assert_eq!(hint("привет", "ghbdtn"), None);
     }
 
     #[test]
@@ -961,7 +991,7 @@ mod tests {
         assert_eq!(pair("ghbdtn", En, "привет", strict), Switch);
         // A narrow win switches only outside a strict app.
         assert_eq!(pair("ште", Ru, "int", Ctx::default()), Switch);
-        assert_eq!(pair("ште", Ru, "int", strict), Keep);
+        assert_eq!(pair("ште", Ru, "int", strict), Hint);
     }
 
     #[test]

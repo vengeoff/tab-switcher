@@ -131,6 +131,8 @@ pub struct FfiSettings {
     pub key_delay_us: u32,
     /// Per-app profiles, by bundle id.
     pub apps: Vec<FfiAppProfile>,
+    /// Low-confidence hint in the menu bar.
+    pub hint: bool,
 }
 
 /// `Settings::apps` entry (Task 27).
@@ -194,13 +196,14 @@ impl From<Settings> for FfiSettings {
                 .into_iter()
                 .map(|(a, p)| FfiAppProfile::new(a, p))
                 .collect(),
+            hint: s.hint,
         }
     }
 }
 
 impl FfiSettings {
     /// Copies the fields the UI edits onto `s`. `version` and the v2 fields the UI does not
-    /// carry yet (languages, layouts, hint) are kept.
+    /// carry yet (languages, layouts) are kept.
     /// Destructured without `..`: a new field must be handled here or the build fails.
     fn apply(self, s: &mut Settings) {
         let FfiSettings {
@@ -219,6 +222,7 @@ impl FfiSettings {
             hotkey_pause,
             key_delay_us,
             apps,
+            hint,
         } = self;
         s.enabled = enabled;
         s.auto_switch = auto_switch;
@@ -233,6 +237,7 @@ impl FfiSettings {
         s.hotkey_toggle_case = hotkey_toggle_case;
         s.hotkey_pause = hotkey_pause;
         s.key_delay_us = key_delay_us;
+        s.hint = hint;
         s.apps = apps
             .into_iter()
             .map(|p| {
@@ -304,6 +309,9 @@ pub trait CoreListener: Send + Sync {
     fn on_switch(&self, from: String, to: String, lang_code: String);
     fn on_layout(&self, lang_code: String);
     fn on_paused(&self, paused: bool);
+    /// Low-confidence hint (setting `hint`): the word just typed may belong in layout
+    /// `lang_code`; the convert-last hotkey fixes it.
+    fn on_hint(&self, lang_code: String);
 }
 
 fn install(s: &Service, l: Arc<dyn CoreListener>) {
@@ -311,6 +319,7 @@ fn install(s: &Service, l: Arc<dyn CoreListener>) {
         Event::Switched { from, to, lang } => l.on_switch(from, to, lang.code().into()),
         Event::Layout(lang) => l.on_layout(lang.code().into()),
         Event::Paused(p) => l.on_paused(p),
+        Event::Hint(lang) => l.on_hint(lang.code().into()),
     }));
 }
 

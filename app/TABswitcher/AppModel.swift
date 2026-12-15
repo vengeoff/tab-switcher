@@ -17,6 +17,8 @@ final class AppModel {
     private(set) var running = false
     /// ISO 639-1 of the current layout.
     private(set) var layout: String?
+    /// ISO 639-1 of a low-confidence hint, shown in the menu bar for a moment.
+    private(set) var hint: String?
     /// Last switches, memory only.
     private(set) var recent: [Switch] = []
     private(set) var accessibility = false
@@ -34,6 +36,7 @@ final class AppModel {
     }
     @ObservationIgnored private let hudPanel = HUD()
     @ObservationIgnored private var asked = false
+    @ObservationIgnored private var hintTask: Task<Void, Never>?
 
     var permitted: Bool { accessibility && inputMonitoring }
 
@@ -104,6 +107,15 @@ final class AppModel {
 
     fileprivate func didChangeLayout(_ lang: String) { layout = lang }
 
+    fileprivate func didHint(_ lang: String) {
+        hint = lang
+        hintTask?.cancel()
+        hintTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { hint = nil }
+        }
+    }
+
     /// The pause hotkey changed `enabled` inside the core.
     fileprivate func didPause() { settings = core.settings() }
 }
@@ -151,5 +163,10 @@ private final class Listener: CoreListener, @unchecked Sendable {
     func onPaused(paused: Bool) {
         let m = model
         Task { @MainActor in m?.didPause() }
+    }
+
+    func onHint(langCode: String) {
+        let m = model
+        Task { @MainActor in m?.didHint(langCode) }
     }
 }

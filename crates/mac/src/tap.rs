@@ -278,7 +278,11 @@ fn key_down(
         inner.session.engine().on_reset();
         return CallbackResult::Keep;
     };
-    let action = inner.session.engine().on_key(k, layout, &st.app);
+    let mut action = inner.session.engine().on_key(k, layout, &st.app);
+    if let Action::Hint(l) = action {
+        inner.emit(Event::Hint(l));
+        action = Action::None;
+    }
     if action == Action::None
         && inner.switch_pending()
         && retype(&k, layout, inner.session.keymap())

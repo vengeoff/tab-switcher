@@ -66,6 +66,8 @@ struct Sim {
     app: &'static str,
     /// Duration of every `on_key` call, ns, and whether the key was Space (a word boundary).
     times: Vec<(u32, bool)>,
+    /// The last key got `Action::Hint`.
+    hinted: bool,
 }
 
 impl Sim {
@@ -78,6 +80,7 @@ impl Sim {
     fn with_learning(learning: bool) -> Sim {
         let settings = Settings {
             learning,
+            hint: true,
             ..Settings::default()
         };
         let data = Data {
@@ -106,6 +109,7 @@ impl Sim {
             km: KeyMap::us_russian(),
             app: APP,
             times: Vec::new(),
+            hinted: false,
         }
     }
 
@@ -128,6 +132,10 @@ impl Sim {
             .push((t.elapsed().as_nanos() as u32, keycode == SPACE));
         let repost = match a {
             Action::None => true,
+            Action::Hint(_) => {
+                self.hinted = true;
+                true
+            }
             Action::Replace { repost, .. } => {
                 self.apply(a);
                 repost
@@ -196,6 +204,8 @@ struct Typed {
     wrong: bool,
     /// Keys pressed in the wrong layout.
     late: usize,
+    /// The Space after it got a low-confidence hint.
+    hint: bool,
     shown: String,
 }
 
@@ -217,6 +227,7 @@ fn type_sentence(
         let wrong =
             sim.layout != w.lang && sim.km.convert(&w.text, w.lang, other(w.lang)) != w.text;
         let mut late = 0;
+        sim.hinted = false;
         for c in w.text.chars() {
             late += (sim.layout != w.lang) as usize;
             sim.typ(c, w.lang);
@@ -225,6 +236,7 @@ fn type_sentence(
         out.push(Typed {
             wrong,
             late,
+            hint: sim.hinted,
             shown: String::new(),
         });
     }
@@ -348,6 +360,9 @@ struct Tally {
     fixed: u32,
     broken: u32,
     late: u32,
+    hints: u32,
+    /// Hints on words typed in the wrong layout and missed.
+    hints_right: u32,
 }
 
 impl Tally {
@@ -360,6 +375,8 @@ impl Tally {
         if t.wrong && ok {
             self.late += t.late as u32;
         }
+        self.hints += t.hint as u32;
+        self.hints_right += (t.hint && t.wrong && !ok) as u32;
     }
 
     fn precision(&self) -> f64 {
@@ -506,7 +523,7 @@ fn eval_engine() {
     ];
 
     println!(
-        "{:<12} {:<7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>9} {:>7} {:>10}",
+        "{:<12} {:<7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>9} {:>7} {:>10} {:>6} {:>14}",
         "scenario",
         "slice",
         "words",
@@ -516,12 +533,14 @@ fn eval_engine() {
         "broken",
         "precision",
         "recall",
-        "chars_late"
+        "chars_late",
+        "hints",
+        "hint_precision"
     );
     for (name, r) in &scenarios {
         for (slice, t) in &r.slices {
             println!(
-                "{name:<12} {slice:<7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>9.4} {:>7.4} {:>10.2}",
+                "{name:<12} {slice:<7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>9.4} {:>7.4} {:>10.2} {:>6} {:>14.4}",
                 t.words,
                 t.wrong,
                 t.fixed,
@@ -530,6 +549,8 @@ fn eval_engine() {
                 t.precision(),
                 t.recall(),
                 t.late as f64 / t.fixed.max(1) as f64,
+                t.hints,
+                ratio(t.hints_right, t.hints),
             );
         }
     }
