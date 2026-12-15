@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -17,15 +17,18 @@ use windows::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
-    GetMessageW, HC_ACTION, HHOOK, HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW,
-    PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_INPUT,
-    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER,
+    CallNextHookEx, CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH,
+    EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageTime, GetMessageW, HC_ACTION, HHOOK,
+    HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    WM_TIMER,
 };
 
 /// Windows silently removes a hook that overran `LowLevelHooksTimeout`; checked this often.
 const WATCHDOG_MS: u32 = 5000;
+/// Input this much newer than the last key and mouse event we saw came past the hook.
+const SLACK_MS: u32 = 1000;
 /// `usButtonFlags`: left, right, middle, X1, X2 down.
 const BUTTONS_DOWN: u16 = 0x1 | 0x4 | 0x10 | 0x40 | 0x100;
 
@@ -36,6 +39,9 @@ pub enum Input {
     Mouse,
     /// A top-level window came to the foreground.
     Foreground(HWND),
+    /// Input may have gone past the hook (desktop switch, hook reinstalled): rebuild the
+    /// modifier state from the system.
+    Resync,
 }
 
 /// Runs on the hook thread for every input; returns true to swallow a key event. Must be quick:
@@ -46,8 +52,8 @@ thread_local! {
     static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
 }
 
-/// The hook ran since the last watchdog check.
-static CALLED: AtomicBool = AtomicBool::new(false);
+/// `time` of the last key event the hook saw.
+static KB_TIME: AtomicU32 = AtomicU32::new(0);
 
 pub struct Thread {
     tid: u32,
@@ -119,18 +125,20 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
     // SAFETY: a thread timer (no window, no callback): WM_TIMER arrives in this loop.
     unsafe { SetTimer(None, 0, WATCHDOG_MS, None) };
     // Out of context: the callback runs in this loop, not inside the other process.
-    // SAFETY: `on_foreground` lives as long as the process.
-    let fg = unsafe {
+    // SAFETY: `on_win_event` lives as long as the process.
+    let win_event = |e| unsafe {
         SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
+            e,
+            e,
             None,
-            Some(on_foreground),
+            Some(on_win_event),
             0,
             0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         )
     };
+    let fg = win_event(EVENT_SYSTEM_FOREGROUND);
+    let desk = win_event(EVENT_SYSTEM_DESKTOPSWITCH);
     let sink = mouse_sink();
     // SAFETY: plain getter.
     if ready.send(Ok(unsafe { GetCurrentThreadId() })).is_err() {
@@ -139,24 +147,28 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
         return;
     }
     let mut seen = last_input();
+    KB_TIME.store(seen, Relaxed);
+    let mut mouse = seen;
     // SAFETY: standard message loop on this thread; 0 is WM_QUIT, -1 an error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         if msg.message == WM_INPUT {
-            CALLED.store(true, Relaxed);
+            // SAFETY: plain getter for the message just retrieved.
+            mouse = unsafe { GetMessageTime() } as u32;
             if mouse_down(msg.lParam) {
                 dispatch(Input::Mouse);
             }
         } else if msg.message == WM_TIMER {
             let now = last_input();
-            let called = CALLED.swap(false, Relaxed);
-            if now != seen && !called {
-                // Input happened but the hook never ran: Windows removed it.
+            let missed = |t: u32| now.wrapping_sub(t) as i32 > SLACK_MS as i32;
+            if now != seen && missed(KB_TIME.load(Relaxed)) && missed(mouse) && expected() {
+                // Input came that neither the hook nor Raw Input saw: Windows removed the hook.
                 // SAFETY: the current hook handle; a removed hook just fails to unhook.
                 let _ = unsafe { UnhookWindowsHookEx(hook) };
                 match install() {
                     Ok(h) => {
                         hook = h;
                         eprintln!("tabswitcher: keyboard hook reinstalled (timed out)");
+                        dispatch(Input::Resync);
                     }
                     Err(e) => eprintln!("tabswitcher: cannot reinstall the keyboard hook: {e}"),
                 }
@@ -170,6 +182,7 @@ fn run(handler: Handler, ready: mpsc::Sender<Result<u32, String>>) {
     unsafe {
         let _ = UnhookWindowsHookEx(hook);
         let _ = UnhookWinEvent(fg);
+        let _ = UnhookWinEvent(desk);
         if let Some(w) = sink {
             let _ = DestroyWindow(w);
         }
@@ -192,10 +205,10 @@ pub(crate) fn dispatch(input: Input) -> bool {
 }
 
 unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    CALLED.store(true, Relaxed);
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to the event's KBDLLHOOKSTRUCT.
         let kb = unsafe { *(l.0 as *const KBDLLHOOKSTRUCT) };
+        KB_TIME.store(kb.time, Relaxed);
         let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         if dispatch(Input::Key(kb, down)) {
             return LRESULT(1);
@@ -261,16 +274,26 @@ fn mouse_down(l: LPARAM) -> bool {
         && unsafe { ri.data.mouse.Anonymous.Anonymous.usButtonFlags } & BUTTONS_DOWN != 0
 }
 
-unsafe extern "system" fn on_foreground(
+/// The hook should be seeing the keyboard: not on the secure desktop (no focus window) and
+/// not while an elevated window, which UIPI shields from our hook, is in front.
+fn expected() -> bool {
+    // SAFETY: plain getter.
+    let fg = unsafe { GetForegroundWindow() };
+    crate::layouts::focus_window().is_some() && !crate::focus::app(fg).elevated
+}
+
+unsafe extern "system" fn on_win_event(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     hwnd: HWND,
     _object: i32,
     _child: i32,
     _thread: u32,
     _time: u32,
 ) {
-    if !hwnd.is_invalid() {
+    if event == EVENT_SYSTEM_DESKTOPSWITCH {
+        dispatch(Input::Resync);
+    } else if !hwnd.is_invalid() {
         dispatch(Input::Foreground(hwnd));
     }
 }

@@ -98,10 +98,10 @@ pub enum Verdict {
     /// Handle the event as usual. `replay`: the last replayed event came through with keys still
     /// held; ask the worker to send them (unless this event starts a new replacement).
     Process { replay: bool },
-    /// Swallow it: it is queued and replayed after the replacement.
-    Hold,
-    /// The queue is full or held too long: pass it through untouched and reset the engine.
-    /// `replay` as in `Process`.
+    /// Swallow it: it is queued and replayed after the replacement. `replay` as in `Process`.
+    Hold { replay: bool },
+    /// The queue is full: pass it through untouched and reset the engine. A key-up first takes
+    /// its still-queued key-downs out of the queue. `replay` as in `Process`.
     Bypass { replay: bool },
 }
 
@@ -114,7 +114,7 @@ pub struct Replay {
     busy: bool,
     /// Replayed events the hook has not seen yet.
     sent: usize,
-    /// When the current hold began (ms, caller's clock).
+    /// When the last batch was replayed (ms, caller's clock).
     since: u64,
 }
 
@@ -136,33 +136,64 @@ impl Replay {
         if replayed {
             self.sent = self.sent.saturating_sub(1);
         }
-        if !self.busy && self.sent == 0 && self.len == 0 {
-            return Verdict::Process { replay: false };
+        if !self.busy && self.sent > 0 && now.saturating_sub(self.since) > HOLD_MS {
+            // Only the wait for our replayed events times out, never a running replacement.
+            self.sent = 0;
         }
+        // Nothing of ours is in flight: the held keys are due.
         let replay = !self.busy && self.sent == 0 && self.len > 0;
-        if replayed && !self.busy {
+        if (!self.busy && self.sent == 0 && self.len == 0) || (replayed && !self.busy) {
             return Verdict::Process { replay };
         }
-        if self.len == QUEUE || now.saturating_sub(self.since) > HOLD_MS {
-            // Stop waiting for replayed events that will never come.
-            self.sent = 0;
-            return Verdict::Bypass {
-                replay: !self.busy && self.len > 0,
-            };
+        if self.len == QUEUE {
+            if s.flags & KEYEVENTF_KEYUP != 0 {
+                self.unhold(s);
+            }
+            return Verdict::Bypass { replay };
         }
         self.held[self.len] = s;
         self.len += 1;
-        Verdict::Hold
+        Verdict::Hold { replay }
+    }
+
+    /// Drops the queued key-downs of the key `up` releases, back to its last queued key-up.
+    fn unhold(&mut self, up: Stroke) {
+        let mut i = self.len;
+        while i > 0 {
+            i -= 1;
+            let h = self.held[i];
+            if h.vk != up.vk || h.scan != up.scan {
+                continue;
+            }
+            if h.flags & KEYEVENTF_KEYUP != 0 {
+                break;
+            }
+            self.held.copy_within(i + 1..self.len, i);
+            self.len -= 1;
+        }
+    }
+
+    /// Nothing held, running or on its way back.
+    pub fn idle(&self) -> bool {
+        !self.busy && self.sent == 0 && self.len == 0
+    }
+
+    /// The replayed batch did not go out: stop waiting for it.
+    pub fn abort(&mut self) {
+        self.sent = 0;
     }
 
     /// The hook handed a replacement to the worker: hold everything until it is done.
-    pub fn begin(&mut self, now: u64) {
+    pub fn begin(&mut self) {
         self.busy = true;
-        self.since = now;
     }
 
-    /// The worker finished the replacement: the held events, to send tagged `REPLAY`.
-    pub fn take(&mut self, now: u64) -> Vec<Stroke> {
+    /// The held events, to send tagged `REPLAY`. `done`: the worker finished a replacement;
+    /// otherwise (a replay request) a replacement started since then keeps them.
+    pub fn take(&mut self, now: u64, done: bool) -> Vec<Stroke> {
+        if self.busy && !done {
+            return Vec::new();
+        }
         let out = self.held[..self.len].to_vec();
         self.busy = false;
         self.sent += self.len;
@@ -172,14 +203,15 @@ impl Replay {
     }
 }
 
-/// One `SendInput` call, every event tagged `tag`.
+/// One `SendInput` call, every event tagged `tag`. False if not all went out (UIPI, a desktop
+/// switch).
 #[cfg(windows)]
-pub fn send(strokes: &[Stroke], tag: usize) {
+pub fn send(strokes: &[Stroke], tag: usize) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, SendInput, VIRTUAL_KEY,
     };
     if strokes.is_empty() {
-        return;
+        return true;
     }
     let inputs: Vec<INPUT> = strokes
         .iter()
@@ -197,7 +229,7 @@ pub fn send(strokes: &[Stroke], tag: usize) {
         })
         .collect();
     // SAFETY: a valid INPUT array of the declared element size.
-    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize == inputs.len() }
 }
 
 #[cfg(test)]
@@ -254,69 +286,98 @@ mod tests {
         );
     }
 
+    const HOLD: Verdict = Verdict::Hold { replay: false };
+
     #[test]
     fn replay_keeps_order() {
         let mut r = Replay::default();
         let k = |i: u16| d(0x41 + i, 0x1E);
         assert_eq!(r.event(k(0), false, 0), Verdict::Process { replay: false });
-        r.begin(0);
+        assert!(r.idle());
+        r.begin();
         for i in 1..4 {
-            assert_eq!(r.event(k(i), false, 10), Verdict::Hold);
+            assert_eq!(r.event(k(i), false, 10), HOLD);
         }
-        assert_eq!(r.take(20), [k(1), k(2), k(3)]);
+        assert_eq!(r.take(20, true), [k(1), k(2), k(3)]);
         // A real key while the replay is on its way waits behind it.
         assert_eq!(r.event(k(1), true, 21), Verdict::Process { replay: false });
-        assert_eq!(r.event(k(4), false, 22), Verdict::Hold);
+        assert_eq!(r.event(k(4), false, 22), HOLD);
         assert_eq!(r.event(k(2), true, 23), Verdict::Process { replay: false });
         // The last replayed event asks for the next batch.
         assert_eq!(r.event(k(3), true, 24), Verdict::Process { replay: true });
-        assert_eq!(r.take(25), [k(4)]);
+        assert_eq!(r.take(25, false), [k(4)]);
         assert_eq!(r.event(k(4), true, 26), Verdict::Process { replay: false });
         assert_eq!(r.event(k(5), false, 27), Verdict::Process { replay: false });
+        assert!(r.idle());
     }
 
     #[test]
     fn replayed_key_starting_a_replacement_holds_the_rest() {
         let mut r = Replay::default();
         let k = |i: u16| d(0x41 + i, 0x1E);
-        r.begin(0);
+        r.begin();
         r.event(k(1), false, 1);
         r.event(k(2), false, 2);
-        assert_eq!(r.take(3).len(), 2);
+        assert_eq!(r.take(3, true).len(), 2);
         assert_eq!(r.event(k(1), true, 4), Verdict::Process { replay: false });
-        r.begin(4); // k(1) was a word boundary
-        assert_eq!(r.event(k(2), true, 5), Verdict::Hold);
-        assert_eq!(r.event(k(3), false, 6), Verdict::Hold);
-        assert_eq!(r.take(7), [k(2), k(3)]);
+        r.begin(); // k(1) was a word boundary
+        assert_eq!(r.event(k(2), true, 5), HOLD);
+        assert_eq!(r.event(k(3), false, 6), HOLD);
+        // A replay request queued before the replacement leaves its keys alone.
+        assert!(r.take(7, false).is_empty());
+        assert_eq!(r.take(7, true), [k(2), k(3)]);
     }
 
     #[test]
-    fn overflow_and_stuck_hold_pass_through() {
+    fn hold_times_out_only_waiting_for_replayed_events() {
         let mut r = Replay::default();
-        r.begin(0);
-        for i in 0..QUEUE {
-            assert_eq!(r.event(d(i as u16, 0), false, 1), Verdict::Hold);
-        }
+        r.begin();
+        // A slow replacement is never cut short.
+        assert_eq!(r.event(d(1, 0), false, 10 * HOLD_MS), HOLD);
+        let t = 10 * HOLD_MS;
+        assert_eq!(r.take(t, true), [d(1, 0)]);
+        // The replayed event never comes back: after HOLD_MS the held keys are due.
+        assert_eq!(r.event(d(2, 0), false, t + 1), HOLD);
         assert_eq!(
-            r.event(d(0, 0), false, 1),
-            Verdict::Bypass { replay: false }
+            r.event(d(3, 0), false, t + HOLD_MS + 1),
+            Verdict::Hold { replay: true }
         );
-        assert_eq!(r.take(2).len(), QUEUE);
-        // A replayed event that never comes back: the hold ends after HOLD_MS.
-        for _ in 0..QUEUE - 1 {
-            r.event(d(0, 0), true, 3);
-        }
-        assert_eq!(r.event(d(1, 0), false, 4), Verdict::Hold);
-        // The hold started at take(2).
-        assert_eq!(r.event(d(2, 0), false, 2 + HOLD_MS), Verdict::Hold);
+        assert_eq!(r.take(t + HOLD_MS + 2, false), [d(2, 0), d(3, 0)]);
+        r.abort();
         assert_eq!(
-            r.event(d(3, 0), false, 3 + HOLD_MS),
-            Verdict::Bypass { replay: true }
-        );
-        assert_eq!(r.take(5), [d(1, 0), d(2, 0)]);
-        assert_eq!(
-            r.event(d(1, 0), true, 6),
+            r.event(d(4, 0), false, t + HOLD_MS + 3),
             Verdict::Process { replay: false }
         );
+    }
+
+    #[test]
+    fn bypassed_key_up_drops_its_queued_key_down() {
+        let shift = d(0xA0, 0x2A);
+        let a = d(0x41, 0x1E);
+        let mut r = Replay::default();
+        r.begin();
+        assert_eq!(r.event(shift, false, 1), HOLD);
+        assert_eq!(r.event(a, false, 1), HOLD);
+        assert_eq!(r.event(a.up(), false, 1), HOLD);
+        for _ in 3..QUEUE {
+            assert_eq!(r.event(a, false, 1), HOLD); // autorepeat
+        }
+        assert_eq!(
+            r.event(shift.up(), false, 2),
+            Verdict::Bypass { replay: false }
+        );
+        assert_eq!(r.event(a.up(), false, 2), HOLD);
+        // The Shift-down is gone; the autorepeat stops at the queued key-up of `a`.
+        let got = r.take(3, true);
+        assert!(!got.contains(&shift));
+        assert_eq!(got.len(), QUEUE);
+        assert_eq!(got[..2], [a, a.up()]);
+        // A bypassed key-up drops every autorepeat of its key.
+        r.begin();
+        for _ in 0..QUEUE {
+            r.event(a, false, 4);
+        }
+        assert_eq!(r.event(a.up(), false, 4), Verdict::Bypass { replay: false });
+        assert!(r.take(5, true).is_empty());
     }
 }

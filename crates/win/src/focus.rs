@@ -2,12 +2,13 @@
 //! elevated. Read on foreground changes only, never per key.
 
 use std::ffi::c_void;
+use std::sync::OnceLock;
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 use windows::core::{PWSTR, w};
@@ -88,10 +89,17 @@ impl Process {
     }
 }
 
-/// The app owning the top-level window `hwnd`. Empty name if its process cannot be opened.
+/// The app owning the top-level window `hwnd`. A process that cannot be opened counts as
+/// elevated, with an empty name (fail closed).
 pub fn app(hwnd: HWND) -> App {
-    let Some(p) = Process::of(hwnd) else {
+    if hwnd.is_invalid() {
         return App::default();
+    }
+    let Some(p) = Process::of(hwnd) else {
+        return App {
+            name: String::new(),
+            elevated: !ours_elevated(),
+        };
     };
     let mut name = p.exe().unwrap_or_default();
     if name == "applicationframehost.exe" {
@@ -105,6 +113,13 @@ pub fn app(hwnd: HWND) -> App {
     }
     App {
         name,
-        elevated: p.elevated(),
+        elevated: !ours_elevated() && p.elevated(),
     }
+}
+
+/// We run elevated ourselves: UIPI lets our input into elevated windows too.
+fn ours_elevated() -> bool {
+    static E: OnceLock<bool> = OnceLock::new();
+    // SAFETY: the pseudo-handle of this process; closing it is a no-op.
+    *E.get_or_init(|| Process(unsafe { GetCurrentProcess() }).elevated())
 }

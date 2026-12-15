@@ -11,7 +11,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationFocusChangedEventHandler,
-    IUIAutomationFocusChangedEventHandler_Impl,
+    IUIAutomationFocusChangedEventHandler_Impl, UIA_IsPasswordPropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_PASSWORD, GWL_STYLE, GetClassNameW, GetWindowLongW,
@@ -40,10 +40,12 @@ impl IUIAutomationFocusChangedEventHandler_Impl for Focus_Impl {
         &self,
         sender: Ref<IUIAutomationElement>,
     ) -> windows_core::Result<()> {
-        // SAFETY: a live element handed in by UIA.
-        let pw = sender
-            .ok()
-            .is_ok_and(|e| unsafe { e.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()));
+        // SAFETY: a live element handed in by UIA, IsPassword cached with the event.
+        let pw = sender.ok().is_ok_and(|e| unsafe {
+            e.CachedIsPassword()
+                .or_else(|_| e.CurrentIsPassword())
+                .is_ok_and(|b| b.as_bool())
+        });
         self.0.store(pw, Relaxed);
         Ok(())
     }
@@ -74,7 +76,12 @@ impl Uia {
                         CLSCTX_INPROC_SERVER,
                     ) {
                         let h: IUIAutomationFocusChangedEventHandler = Focus(password).into();
-                        if uia.AddFocusChangedEventHandler(None, &h).is_ok() {
+                        // IsPassword arrives with the event: no second cross-process call.
+                        let cache = uia
+                            .CreateCacheRequest()
+                            .and_then(|c| c.AddProperty(UIA_IsPasswordPropertyId).map(|_| c))
+                            .ok();
+                        if uia.AddFocusChangedEventHandler(cache.as_ref(), &h).is_ok() {
                             let _ = rx.recv();
                             let _ = uia.RemoveAllEventHandlers();
                         }

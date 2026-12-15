@@ -1,7 +1,8 @@
 //! PC scancodes to the macOS virtual key codes (`kVK_*`) the core speaks, modifier state built
-//! from the hook's own events, and the Windows hotkey defaults. Pure, no system calls.
+//! from the hook's own events, and the Caps Lock rule. Pure, no system calls.
 
 use tabswitcher_core::hotkey::{CMD, CTRL, OPT, SHIFT};
+use tabswitcher_core::layout::{KeyMap, Lang};
 
 /// (set-1 scancode, extended flag, kVK). Positions follow the ISO fixtures of the core: the key
 /// left of `1` is kVK 10, the extra ISO key left of `Z` is 50. Pause, Scroll Lock and Print Screen
@@ -144,6 +145,8 @@ pub struct Mods {
     held: u8,
     /// Caps Lock is on.
     pub caps: bool,
+    /// Caps Lock is held: its autorepeat does not toggle.
+    caps_down: bool,
 }
 
 impl Mods {
@@ -154,10 +157,10 @@ impl Mods {
             VK_LWIN => 1 << 6,
             VK_RWIN => 1 << 7,
             VK_CAPITAL => {
-                if down {
-                    self.caps = !self.caps;
-                }
-                return Some(down);
+                let press = down && !self.caps_down;
+                self.caps ^= press;
+                self.caps_down = down;
+                return Some(press);
             }
             _ => return None,
         };
@@ -168,6 +171,28 @@ impl Mods {
             self.held &= !bit;
         }
         Some(was != self.held)
+    }
+
+    /// Rebuilds the state from the system (`down(vk)`: the key is held; `caps`: the toggle),
+    /// after input the hook did not see: the secure desktop, elevated windows.
+    pub fn sync(&mut self, down: impl Fn(u16) -> bool, caps: bool) {
+        self.held = 0;
+        for vk in [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+        ] {
+            if down(vk) {
+                self.key(vk, true);
+            }
+        }
+        self.caps = caps;
+        self.caps_down = down(VK_CAPITAL);
     }
 
     fn has(&self, vk: u16) -> bool {
@@ -195,10 +220,29 @@ impl Mods {
     }
 }
 
+/// Shift as Windows applies it to `keycode` in `layout`: Caps Lock + Shift types lowercase, so
+/// Caps folds into Shift for letter keys.
+pub fn shift_for(km: &KeyMap, layout: Lang, keycode: u16, shift: bool, caps: bool) -> bool {
+    shift
+        ^ (caps
+            && km
+                .char_for(layout, keycode, false)
+                .is_some_and(char::is_alphabetic))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tabswitcher_core::layout::{KeyMap, Lang};
+
+    #[test]
+    fn caps_folds_into_shift_for_letters_of_the_layout() {
+        let km = KeyMap::us_russian_pc();
+        // kVK 41: `;` in En, `ж` in Ru.
+        assert!(!shift_for(&km, Lang::En, 41, false, true));
+        assert!(shift_for(&km, Lang::Ru, 41, false, true));
+        assert!(!shift_for(&km, Lang::Ru, 41, true, true));
+        assert!(shift_for(&km, Lang::En, 41, true, true));
+    }
 
     #[test]
     fn letter_block_matches_core_fixture() {
@@ -289,7 +333,12 @@ mod tests {
         assert_eq!(m.bits(), CMD);
         assert!(!m.caps);
         m.key(VK_CAPITAL, true);
+        m.key(VK_CAPITAL, true); // autorepeat does not toggle
         m.key(VK_CAPITAL, false);
         assert!(m.caps);
+        // Win+L: Win-up went to the lock screen; Caps was toggled there.
+        m.sync(|vk| vk == VK_RSHIFT, false);
+        assert_eq!(m.bits(), SHIFT);
+        assert!(!m.caps);
     }
 }

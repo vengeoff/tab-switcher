@@ -393,6 +393,13 @@ impl Engine {
         self.ctx = None;
     }
 
+    /// A password field turned out to have focus: like `on_reset`, but the word waiting to be
+    /// learned is dropped, since it may be part of the password.
+    pub fn on_secure(&mut self) {
+        self.pending = None;
+        self.on_reset();
+    }
+
     /// Converts the current word (or the previous one with its tail): right after an auto
     /// switch back to the layout it was typed in, else to the best other reading; pressed
     /// again right after, to the next layout in turn.
@@ -980,6 +987,10 @@ mod tests {
             s.calls(),
             [format!("accepted:hello:En:{APP}"), "manual:цщкдв:Ru".into()]
         );
+        // A password field found late: the pending "ok" is never learned.
+        s.e.on_secure();
+        s.e.on_reset();
+        assert_eq!(s.calls().len(), 2);
     }
 
     #[test]

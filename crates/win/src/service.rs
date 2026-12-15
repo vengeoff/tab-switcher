@@ -8,7 +8,7 @@ use crate::keycodes::{self, Mods, VK_LSHIFT, VK_RSHIFT};
 use crate::layouts::{self, Layouts};
 use crate::secure::{self, Uia};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
@@ -20,7 +20,7 @@ use tabswitcher_core::session::{self, Session, lock};
 use tabswitcher_core::settings::Settings;
 use tabswitcher_core::store::Store;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_CAPITAL};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, PostMessageW,
     WM_INPUTLANGCHANGEREQUEST,
@@ -78,7 +78,9 @@ struct Trigger {
     /// The swallowed key-down, for `Step::Original`.
     stroke: Stroke,
     keycode: u16,
+    /// Shift held and Caps Lock on: the repost folds them for the new layout.
     shift: bool,
+    caps: bool,
 }
 
 enum Job {
@@ -88,6 +90,8 @@ enum Job {
         before: Option<Lang>,
         /// None for convert-last (a hotkey).
         trigger: Option<Trigger>,
+        /// Pause between strokes for the app in front (`Engine::key_delay_us`).
+        delay_us: u32,
     },
     /// Send the held keys.
     Replay,
@@ -101,7 +105,6 @@ enum Job {
 pub(crate) struct Inner {
     session: Session,
     hotkeys: Mutex<Hotkeys>,
-    delay_us: AtomicU32,
     layouts: Layouts,
     replay: Mutex<Replay>,
     jobs: mpsc::Sender<Job>,
@@ -132,7 +135,6 @@ impl Inner {
         let changed = self.session.update(f)?;
         let s = self.session.settings();
         *hk = Hotkeys::from_settings(&s);
-        self.delay_us.store(s.key_delay_us, Relaxed);
         drop(hk);
         if changed {
             self.emit(Event::Paused(!s.enabled));
@@ -151,6 +153,7 @@ impl Inner {
     /// The worker: carries out replacements, then replays the keys held meanwhile.
     fn work(&self, rx: mpsc::Receiver<Job>) {
         for job in rx {
+            let done = !matches!(job, Job::Replay);
             match job {
                 Job::Stop => break,
                 Job::Mask => {
@@ -162,14 +165,36 @@ impl Inner {
                     action,
                     before,
                     trigger,
-                } => self.replace(action, before, trigger),
+                    delay_us,
+                } => {
+                    if !self.replace(action, before, trigger, delay_us) {
+                        self.lost();
+                    }
+                }
             }
-            let held = lock(&self.replay).take(self.now());
-            inject::send(&held, REPLAY);
+            let held = lock(&self.replay).take(self.now(), done);
+            if !inject::send(&held, REPLAY) {
+                lock(&self.replay).abort();
+                self.lost();
+            }
         }
     }
 
-    fn replace(&self, action: Action, before: Option<Lang>, trigger: Option<Trigger>) {
+    /// `SendInput` fell short (an elevated window came to the front, the desktop switched): what
+    /// is on screen is unknown.
+    fn lost(&self) {
+        eprintln!("tabswitcher: input blocked, text not replaced");
+        self.session.engine().on_reset();
+    }
+
+    /// False if the strokes did not all go out.
+    fn replace(
+        &self,
+        action: Action,
+        before: Option<Lang>,
+        trigger: Option<Trigger>,
+        delay_us: u32,
+    ) -> bool {
         let Action::Replace {
             delete,
             insert,
@@ -177,17 +202,17 @@ impl Inner {
             repost,
         } = action
         else {
-            return;
+            return true;
         };
         let km = self.session.keymap();
         let layout = switch_to.or(before).unwrap_or(Lang::En);
         let mut steps = inject::plan(
             delete,
             &insert,
-            trigger
-                .as_ref()
-                .filter(|_| repost)
-                .map(|t| (t.keycode, t.shift, false)),
+            trigger.as_ref().filter(|_| repost).map(|t| {
+                let shift = keycodes::shift_for(km, layout, t.keycode, t.shift, t.caps);
+                (t.keycode, shift, false)
+            }),
             layout,
             km,
             inject::MAX_UNITS,
@@ -197,17 +222,19 @@ impl Inner {
             steps.push(Step::Original);
         }
         let strokes = inject::strokes(&steps, trigger.map(|t| t.stroke));
-        match self.delay_us.load(Relaxed) {
+        let sent = match delay_us {
             0 => inject::send(&strokes, TAG),
-            us => {
-                for s in strokes {
-                    inject::send(&[s], TAG);
-                    thread::sleep(Duration::from_micros(us.into()));
-                }
-            }
+            us => strokes.iter().all(|s| {
+                let ok = inject::send(&[*s], TAG);
+                thread::sleep(Duration::from_micros(us.into()));
+                ok
+            }),
+        };
+        if !sent {
+            return false;
         }
         let Some(l) = switch_to else {
-            return;
+            return true;
         };
         self.switch(l);
         // The text replaced was typed in the layout before the switch.
@@ -221,6 +248,7 @@ impl Inner {
             to: insert,
             lang: l,
         });
+        true
     }
 
     /// Asks the focused window for layout `l` and waits until it reports it. The hook holds the
@@ -284,6 +312,12 @@ impl Keys {
             }
             Input::Foreground(hwnd) => {
                 self.foreground(hwnd);
+                self.resync();
+                false
+            }
+            Input::Resync => {
+                self.resync();
+                self.reset();
                 false
             }
         }
@@ -294,24 +328,71 @@ impl Keys {
         self.inner.session.engine().on_reset();
     }
 
+    /// A password field has focus: reset, and the word waiting to be learned is dropped.
+    fn reset_secure(&mut self) {
+        self.double.interrupt();
+        self.inner.session.engine().on_secure();
+    }
+
+    /// The hook misses input on the secure desktop (Win+L, Ctrl+Alt+Del, UAC) and in elevated
+    /// windows: take the modifier state from the system. Not while our own events are in
+    /// flight, which the system state already counts.
+    fn resync(&mut self) {
+        if !lock(&self.inner.replay).idle() {
+            return;
+        }
+        // SAFETY: plain queries.
+        let caps = unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0;
+        self.mods
+            .sync(|vk| unsafe { GetAsyncKeyState(vk.into()) } < 0, caps);
+        self.pressed = [0; 4];
+        self.double.interrupt();
+    }
+
+    /// Tracks a non-modifier key; true if it was already down (autorepeat).
+    fn press(&mut self, vk: u16, down: bool) -> bool {
+        let bit = 1u64 << (vk & 63);
+        let slot = &mut self.pressed[(vk as usize >> 6) & 3];
+        let was = *slot & bit != 0;
+        if down {
+            *slot |= bit;
+        } else {
+            *slot &= !bit;
+        }
+        was
+    }
+
     fn key(&mut self, kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
-        if kb.dwExtraInfo == TAG {
+        let vk = kb.vkCode as u16;
+        // Only injected events may carry our tags; a forged `dwExtraInfo` is a real key.
+        let injected = kb.flags.0 & LLKHF_INJECTED.0 != 0;
+        if injected && kb.dwExtraInfo == TAG {
             return false;
         }
-        let replayed = kb.dwExtraInfo == REPLAY;
-        if kb.flags.0 & LLKHF_INJECTED.0 != 0 && !replayed {
-            // Someone else's SendInput (or VK_PACKET): what reaches the app is unknown.
+        let replayed = injected && kb.dwExtraInfo == REPLAY;
+        if injected && !replayed {
+            // Someone else's SendInput (on-screen keyboard, remapper, VK_PACKET): what reaches
+            // the app is unknown, but its modifiers count.
+            self.mods.key(vk, down);
             if down {
                 self.reset();
             }
             return false;
         }
         let now = self.inner.now();
-        let stroke = Stroke::from_hook(kb.vkCode as u16, kb.scanCode as u16, kb.flags.0);
+        let stroke = Stroke::from_hook(vk, kb.scanCode as u16, kb.flags.0);
         let verdict = lock(&self.inner.replay).event(stroke, replayed, now);
         let replay = match verdict {
-            Verdict::Hold => return true,
+            Verdict::Hold { replay } => {
+                if replay {
+                    self.inner.send(Job::Replay);
+                }
+                return true;
+            }
             Verdict::Bypass { replay } => {
+                if self.mods.key(vk, down).is_none() {
+                    self.press(vk, down);
+                }
                 self.reset();
                 if replay {
                     self.inner.send(Job::Replay);
@@ -322,7 +403,7 @@ impl Keys {
         };
         match self.process(kb, down, stroke) {
             Out::Job(job, swallow) => {
-                lock(&self.inner.replay).begin(now);
+                lock(&self.inner.replay).begin();
                 self.inner.send(job);
                 swallow
             }
@@ -359,20 +440,16 @@ impl Keys {
                 },
                 None => {
                     if secure {
-                        self.reset();
+                        self.reset_secure();
                     }
                     Out::Pass
                 }
             };
         }
-        let bit = 1u64 << (vk & 63);
-        let slot = &mut self.pressed[(vk as usize >> 6) & 3];
+        let repeat = self.press(vk, down);
         if !down {
-            *slot &= !bit;
             return Out::Pass;
         }
-        let repeat = *slot & bit != 0;
-        *slot |= bit;
         self.double.interrupt();
         if matches!(vk, VK_PACKET | VK_PROCESSKEY) {
             self.reset();
@@ -394,23 +471,18 @@ impl Keys {
             };
         }
         if secure {
-            self.reset();
+            self.reset_secure();
             return Out::Pass;
         }
         let Some(layout) = self.layout() else {
             self.reset();
             return Out::Pass;
         };
-        // Caps Lock + Shift types lowercase on Windows: fold Caps into Shift for letter keys.
-        let letter = self
-            .inner
-            .session
-            .keymap()
-            .char_for(layout, keycode, false)
-            .is_some_and(char::is_alphabetic);
+        let shift = m & SHIFT != 0;
+        let caps = self.mods.caps;
         let k = KeyInput {
             keycode,
-            shift: (m & SHIFT != 0) ^ (self.mods.caps && letter),
+            shift: keycodes::shift_for(self.inner.session.keymap(), layout, keycode, shift, caps),
             caps: false,
             cmd: m & CMD != 0,
             ctrl: m & CTRL != 0,
@@ -432,11 +504,17 @@ impl Keys {
                 trigger: Some(Trigger {
                     stroke,
                     keycode,
-                    shift: k.shift,
+                    shift,
+                    caps,
                 }),
+                delay_us: self.delay_us(),
             },
             true,
         )
+    }
+
+    fn delay_us(&self) -> u32 {
+        self.inner.session.engine().key_delay_us(&self.app)
     }
 
     /// The focused window's layout, if it is one of the active set.
@@ -499,6 +577,7 @@ impl Keys {
                         action,
                         before: Some(layout),
                         trigger: None,
+                        delay_us: self.delay_us(),
                     },
                     true,
                 )
@@ -552,7 +631,6 @@ impl Service {
         let (jobs, rx) = mpsc::channel();
         let inner = Arc::new(Inner {
             hotkeys: Mutex::new(Hotkeys::from_settings(&s)),
-            delay_us: AtomicU32::new(s.key_delay_us),
             session,
             layouts,
             replay: Mutex::new(Replay::default()),
@@ -566,13 +644,9 @@ impl Service {
             .name("tabswitcher-inject".into())
             .spawn(move || i.work(rx))
             .map_err(|e| ServiceError::Hook(e.to_string()))?;
-        let mut mods = Mods::default();
-        // The toggle state at start; the hook tracks it from then on.
-        // SAFETY: plain query.
-        mods.caps = unsafe { GetKeyState(VK_CAPITAL.0.into()) } & 1 != 0;
         let mut keys = Keys {
             inner: inner.clone(),
-            mods,
+            mods: Mods::default(),
             pressed: [0; 4],
             double: DoubleShift::default(),
             app: String::new(),
@@ -582,6 +656,8 @@ impl Service {
         };
         // SAFETY: plain getter.
         keys.foreground(unsafe { GetForegroundWindow() });
+        // The state at start; the hook tracks it from then on.
+        keys.resync();
         let hook = match hook::spawn(Box::new(move |input| keys.handle(input))) {
             Ok(h) => h,
             Err(e) => {

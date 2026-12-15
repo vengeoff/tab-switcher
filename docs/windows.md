@@ -13,7 +13,9 @@ Notes for `crates/win` (wave 2, Tasks 39–42). The Task 39 spike has not run: t
 
 ## Buffer and replay (Task 41)
 
-While a replacement is in flight, the hook swallows every real key event (down and up, modifiers included) and queues it as `(vk, scan, flags)`, at most 64. The worker sends the replacement (`SendInput`, tagged `TAG`), asks for the layout switch, waits for it, then sends the queued events with the `REPLAY` tag. The hook feeds `REPLAY` events to the engine as user typing; a replayed key that triggers another replacement holds the rest of the batch again. On overflow, or when the queue has been held for more than 500 ms (another hook swallowed a replayed event, a stuck worker), the hook stops holding: events pass straight through and the engine is reset. Order may then break, but no key is lost.
+While a replacement is in flight, the hook swallows every real key event (down and up, modifiers included) and queues it as `(vk, scan, flags)`, at most 64. The worker sends the replacement (`SendInput`, tagged `TAG`), asks for the layout switch, waits for it, then sends the queued events with the `REPLAY` tag. The hook feeds `REPLAY` events to the engine as user typing; a replayed key that triggers another replacement holds the rest of the batch again. A running replacement is never cut short, however long `key_delay_us` makes it. Only the wait for our own replayed events times out: if they are not back after 500 ms (another hook, such as PowerToys or AutoHotkey, swallowed or re-injected them), the hook stops waiting and replays the rest. On overflow the event passes straight through and the engine is reset. A key-up that passes this way first drops its key-downs from the queue, so a replayed key-down never arrives after its key-up and sticks. Bypassed and foreign injected events still update the modifier state. If `SendInput` sends fewer events than asked (UIPI, a desktop switch), the engine is reset and the hook stops waiting for the batch.
+
+The per-app `key_delay_us` (Task 27) travels with each replacement job.
 
 The layout wait (≤ 100 ms) is inside the hold, so the keys typed during a switch reach the app after it. That replaces the mac "retype in the cached layout" path.
 
@@ -38,13 +40,16 @@ Convert selection, transliterate and toggle case need a clipboard path on Window
 ## Password fields, elevated windows, apps (Task 42)
 
 - App: `EVENT_SYSTEM_FOREGROUND` (out of context, on the hook thread) gives the lowercase exe name; for `applicationframehost.exe` the AUMID of the process owning the `Windows.UI.Core.CoreWindow` child. A change resets the engine.
-- Password fields: a classic Edit (or RichEdit, WinForms TextBox) with `ES_PASSWORD` is checked in the hook, once per focused window. UI Automation focus events on an MTA thread cache `IsPassword` in an `AtomicBool`; the hook only reads it. UIA runs only with `browser_passwords` on (default; "Распознавать поля пароля в браузерах" in the settings), and starts or stops when it changes.
-- Elevated foreground app: `TokenElevation` of its process; a token we may not open counts as elevated. The engine pauses there and `Event::Elevated` drives the tray icon. Only the Pause hotkey works, as in a password field.
+- Password fields: a classic Edit (or RichEdit, WinForms TextBox) with `ES_PASSWORD` is checked in the hook, once per focused window. UI Automation focus events on an MTA thread cache `IsPassword` in an `AtomicBool`; the hook only reads it. `IsPassword` comes with the event through a cache request, which saves a cross-process call, but the flag can still arrive after the first keys in the field. When the hook then finds it set, it resets the engine with `Engine::on_secure`, which drops the word waiting to be learned, so it never reaches `learned.csv`. UIA runs only with `browser_passwords` on (default; "Распознавать поля пароля в браузерах" in the settings), and starts or stops when it changes.
+- Elevated foreground app: `TokenElevation` of its process; a process or token we may not open counts as elevated. When Tab Switcher itself runs elevated, nothing counts as elevated. The engine pauses there and `Event::Elevated` drives the tray icon. UIPI most likely keeps every key from our hook there, the Pause hotkey included.
+- Missed input: the hook sees nothing on the secure desktop (Win+L, Ctrl+Alt+Del, UAC) or in elevated windows, so a modifier released there would stay held in its state. On `EVENT_SYSTEM_DESKTOPSWITCH`, on each foreground change and after a watchdog reinstall, the hook rebuilds the modifier and Caps Lock state with `GetAsyncKeyState`/`GetKeyState`, unless a replacement or replay is in flight.
+- Watchdog: every 5 s it compares `GetLastInputInfo` with the time of the last key event of the hook and of the last Raw Input mouse event. If input is over 1 s newer than both, the hook is reinstalled. It skips the check on the secure desktop and with an elevated window in front.
 - Mouse buttons arrive as Raw Input on a message-only window and reset the engine. `VK_PROCESSKEY` (IME) resets it too.
 
 ## Not covered without hardware
 
 - Pause reaches the hook as scancode 0x45 without the extended flag, Num Lock with it. This is from documentation and not checked.
 - The `REPLAY` ordering under real load, the watchdog under a real `LowLevelHooksTimeout`, and `WM_INPUTLANGCHANGEREQUEST` per app (questions 2 and 3).
-- Whether `OpenProcessToken` really fails for an elevated app of the same user (then "elevated" is right for the wrong reason), and UIA `IsPassword` in Chrome, Edge and Firefox.
+- Whether `OpenProcessToken` really fails for an elevated app of the same user (then "elevated" is right for the wrong reason), and UIA `IsPassword` latency in Chrome, Edge and Firefox.
+- Whether the hook really gets no keys in elevated windows, and the modifier resync after Win+L and UAC.
 - AltGr characters: the key map has two levels (none, Shift). A third level waits for Task 36.
