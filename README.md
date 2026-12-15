@@ -163,7 +163,7 @@ Your lists are plain UTF-8 files, in `~/Library/Application Support/TABswitcher/
 - In memory it keeps the current and previous word, a short list of recent fixes for the menu and, while learning is on, counters of unknown words.
 - On disk it keeps only your lists, learned words and per-pair counts. "Learn from my text" keeps the words it adds and drops the text.
 - Excluded apps and password fields are not processed. On Windows, elevated (admin) windows are skipped too.
-- The core makes no network requests. The only exception is the update check in release builds that ship with an updater. On macOS you can turn it off; the Windows beta, when built with the updater, checks on every start and has no switch yet. Builds from source have no updater at all.
+- The core makes no network requests. The only exception is the update check in release builds that ship with an updater. On macOS you can turn it off; the Windows beta, when built with the updater, has a "Check for updates" switch in the tray settings, on by default, and nothing goes online when it is off. A found update is installed only after you click "Update". Builds from source have no updater at all.
 
 A letters-only password typed into a field that is not marked as a password field can end up in `learned.csv`, like any other repeated unknown word. You can view, export or delete the list, or turn learning off. Full text: [privacy policy](https://vengeoff.github.io/tab-switcher/privacy.html) (in Russian).
 

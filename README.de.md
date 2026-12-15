@@ -169,7 +169,7 @@ Deine Listen sind einfache UTF-8-Dateien, unter `~/Library/Application Support/T
 - Im Arbeitsspeicher hält es das aktuelle und das vorherige Wort, eine kurze Liste der letzten Korrekturen für das Menü und, solange das Lernen aktiv ist, Zähler für unbekannte Wörter.
 - Auf der Festplatte speichert es nur deine Listen, gelernten Wörter und Zähler je Sprachpaar. „Aus meinem Text lernen“ behält die hinzugefügten Wörter und verwirft den Text.
 - Ausgeschlossene Apps und Passwortfelder werden nicht verarbeitet. Unter Windows werden außerdem Fenster mit erhöhten Rechten (Administrator) übersprungen.
-- Der Kern stellt keine Netzwerkanfragen. Die einzige Ausnahme ist die Update-Prüfung in Release-Builds mit eingebautem Updater. Unter macOS lässt sie sich abschalten; die Windows-Beta prüft, wenn sie mit Updater gebaut ist, bei jedem Start und hat dafür noch keinen Schalter. Builds aus dem Quellcode haben gar keinen Updater.
+- Der Kern stellt keine Netzwerkanfragen. Die einzige Ausnahme ist die Update-Prüfung in Release-Builds mit eingebautem Updater. Unter macOS lässt sie sich abschalten; die Windows-Beta hat, wenn sie mit Updater gebaut ist, in den Tray-Einstellungen den Schalter „Nach Updates suchen“, standardmäßig an; ist er aus, geht nichts ins Netz. Ein gefundenes Update wird erst nach einem Klick auf „Aktualisieren“ installiert. Builds aus dem Quellcode haben gar keinen Updater.
 
 Ein Passwort aus reinen Buchstaben, das in einem Feld ohne Passwort-Markierung getippt wurde, kann wie jedes andere wiederholte unbekannte Wort in `learned.csv` landen. Du kannst die Liste ansehen, exportieren oder löschen oder das Lernen ausschalten. Vollständiger Text: [Datenschutzerklärung](https://vengeoff.github.io/tab-switcher/privacy.html) (auf Russisch).
 

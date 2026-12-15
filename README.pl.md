@@ -169,7 +169,7 @@ Twoje listy to zwykłe pliki UTF-8, w `~/Library/Application Support/TABswitcher
 - W pamięci przechowuje bieżące i poprzednie słowo, krótką listę ostatnich poprawek dla menu oraz, gdy nauka jest włączona, liczniki nieznanych słów.
 - Na dysku zapisuje tylko Twoje listy, nauczone słowa i liczniki dla par. „Naucz się z mojego tekstu” zachowuje dodane słowa i odrzuca tekst.
 - Wykluczone aplikacje i pola haseł nie są przetwarzane. W Windows pomijane są też okna z podwyższonymi uprawnieniami (administratora).
-- Rdzeń nie wysyła żadnych żądań sieciowych. Jedynym wyjątkiem jest sprawdzanie aktualizacji w wydaniach z wbudowanym aktualizatorem. Na macOS można je wyłączyć; beta dla Windows, jeśli zbudowano ją z aktualizatorem, sprawdza aktualizacje przy każdym uruchomieniu i nie ma jeszcze przełącznika. Wersje budowane ze źródeł nie mają aktualizatora wcale.
+- Rdzeń nie wysyła żadnych żądań sieciowych. Jedynym wyjątkiem jest sprawdzanie aktualizacji w wydaniach z wbudowanym aktualizatorem. Na macOS można je wyłączyć; beta dla Windows, jeśli zbudowano ją z aktualizatorem, ma w ustawieniach w zasobniku przełącznik „Sprawdzaj aktualizacje”, domyślnie włączony; gdy jest wyłączony, nic nie idzie do sieci. Znaleziona aktualizacja jest instalowana dopiero po kliknięciu „Aktualizuj”. Wersje budowane ze źródeł nie mają aktualizatora wcale.
 
 Hasło złożone wyłącznie z liter, wpisane w polu nieoznaczonym jako pole hasła, może trafić do `learned.csv` jak każde inne powtarzające się nieznane słowo. Możesz przeglądać, eksportować lub usuwać listę albo wyłączyć naukę. Pełny tekst: [polityka prywatności](https://vengeoff.github.io/tab-switcher/privacy.html) (po rosyjsku).
 

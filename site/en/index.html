@@ -146,14 +146,17 @@
         </thead>
         <tbody>
           <tr><th scope="row">English ↔ Russian</th><td>Automatic</td></tr>
-          <tr><th scope="row">English ↔ Ukrainian</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">English ↔ Belarusian</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">English ↔ Kazakh</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">English ↔ German</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">English ↔ Polish</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">Russian ↔ Ukrainian</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">Russian ↔ German</th><td>TODO(pairs)</td></tr>
-          <tr><th scope="row">Russian ↔ Polish</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">English ↔ Ukrainian</th><td>Automatic</td></tr>
+          <tr><th scope="row">English ↔ Belarusian</th><td>Automatic</td></tr>
+          <tr><th scope="row">English ↔ Kazakh</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">English ↔ German</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">English ↔ Polish</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">Russian ↔ Ukrainian</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">Russian ↔ German</th><td>Automatic</td></tr>
+          <tr><th scope="row">Russian ↔ Polish</th><td>Automatic</td></tr>
+          <tr><th scope="row">Russian ↔ Belarusian</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">Russian ↔ Kazakh</th><td>Hotkey only</td></tr>
+          <tr><th scope="row">Any other pair</th><td>Hotkey only</td></tr>
         </tbody>
       </table>
       <p class="note">Each pair's mode comes from its own evaluation run. A pair that misses the quality bar works only on demand.</p>
@@ -232,7 +235,7 @@ kubectl,en,4</code></pre>
     <div>
       <p>Accuracy is checked on test sets that ship in the repository. On 3,201 words: zero wrong fixes, and 98.0% of the words typed in the wrong layout were found. On 26,009 words from real sentences typed in the right layout, the app changed none. The same sentences in the wrong layout were fixed at 93.4%, with no word broken. Of 624 URLs, paths and code fragments, none was touched. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">How we measured</a>.</p>
       <p>The core is written in Rust, the Mac interface in SwiftUI. Measured on a MacBook Pro with M1 Pro: about 4.4&nbsp;µs per key in the core (p99, excluding the OS), 9 to 13&nbsp;µs for the word-boundary decision with typo search, no CPU use when idle, and about 28&nbsp;MB of memory for the app with the core running by our estimate (the Memory column in Activity Monitor). <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md">How we measured</a>.</p>
-      <p class="note">These numbers are for the Russian and English pair. Numbers for the new languages: TODO(pairs). Windows has not been measured yet.</p>
+      <p class="note">The numbers above are for the Russian and English pair. Per pair (word-level eval, precision and recall): English ↔ Russian 100% and 98.0%, English ↔ Ukrainian 99.9% and 96.0%, English ↔ Belarusian 100% and 97.1%, Russian ↔ German 100% and 98.2%, Russian ↔ Polish 100% and 98.2%. With three active languages (English, Russian and one more), English ↔ Russian recall stays at 97.4–97.5% with precision of at least 99.8%. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">Full tables</a>. Windows has not been measured yet.</p>
       <p>The source code is open under the MIT license. The app is free, with no ads and no subscriptions.</p>
     </div>
   </section>
@@ -324,7 +327,7 @@ kubectl,en,4</code></pre>
     <h2 id="privacy-title">Privacy</h2>
     <div>
       <p>Key presses are never logged or sent anywhere. The only things written to disk, in the app's folder on your computer, are your lists, per-pair counters and, if learning is on, learned words. Learning from a text keeps only the words it adds.</p>
-      <p>The core never goes online. The one exception is the update check in release builds that include the updater. On Mac you can turn it off; the policy covers Windows. Builds from source never go online at all. <a href="../privacy.html">Privacy policy</a> (in Russian).</p>
+      <p>The core never goes online. The one exception is the update check in release builds that include the updater. You can turn it off on Mac, and the Windows beta has a "Check for updates" switch, on by default. When it is off, the app goes nowhere online. Builds from source never go online at all. <a href="../privacy.html">Privacy policy</a> (in Russian).</p>
     </div>
   </section>
 
