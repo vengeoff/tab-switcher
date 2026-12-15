@@ -37,7 +37,7 @@
   "@type": "SoftwareApplication",
   "name": "Tab Switcher",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": ["macOS 14 or later, Apple Silicon", "Windows 10 22H2 or Windows 11, x64 (beta)"],
+  "operatingSystem": ["macOS 14 or later, Apple Silicon", "Windows 10 22H2 or Windows 11, x64 and ARM64 (beta)"],
   "softwareVersion": "0.2.0",
   "inLanguage": "en",
   "description": "Fixes text typed in the wrong keyboard layout and switches the layout. Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Learns from the user's corrections, imports and exports word lists as TXT and CSV.",
@@ -76,7 +76,7 @@
         <a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Download for Mac</a>
         <a class="button button-quiet" href="#windows">Windows beta</a>
       </div>
-      <p class="req">Version 0.2.0. macOS 14 or later on Apple Silicon (M1 or newer). Windows 10 22H2 and Windows 11, x64. MIT license.</p>
+      <p class="req">Version 0.2.0. macOS 14 or later on Apple Silicon (M1 or newer). Windows 10 22H2 and Windows 11, x64 and ARM64. MIT license.</p>
     </div>
 
     <figure class="specimen" aria-label="Example: ghbdtn typed, after Space it becomes привет">
@@ -233,7 +233,7 @@ kubectl,en,4</code></pre>
   <section class="band split" id="inside" aria-labelledby="inside-title">
     <h2 id="inside-title">Accurate, light and open</h2>
     <div>
-      <p>Accuracy is checked on test sets that ship in the repository. On 3,201 words: zero wrong fixes, and 98.0% of the words typed in the wrong layout were found. On 26,009 words from real sentences typed in the right layout, the app changed none. The same sentences in the wrong layout were fixed at 93.4%, with no word broken. Of 624 URLs, paths and code fragments, none was touched. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">How we measured</a>.</p>
+      <p>Accuracy is checked on test sets that ship in the repository. On 3,201 words: zero wrong fixes, and 98.0% of the words typed in the wrong layout were found. On 26,009 words from real sentences typed in the right layout, the app changed none. The same sentences in the wrong layout were fixed at 94.3%, with no word broken. Of 624 URLs, paths and code fragments, none was touched. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">How we measured</a>.</p>
       <p>The core is written in Rust, the Mac interface in SwiftUI. Measured on a MacBook Pro with M1 Pro: about 4.4&nbsp;µs per key in the core (p99, excluding the OS), 9 to 13&nbsp;µs for the word-boundary decision with typo search, no CPU use when idle, and about 28&nbsp;MB of memory for the app with the core running by our estimate (the Memory column in Activity Monitor). <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md">How we measured</a>.</p>
       <p class="note">The numbers above are for the Russian and English pair. Per pair (word-level eval, precision and recall): English ↔ Russian 100% and 98.0%, English ↔ Ukrainian 99.9% and 96.0%, English ↔ Belarusian 100% and 97.1%, Russian ↔ German 100% and 98.2%, Russian ↔ Polish 100% and 98.2%. With three active languages (English, Russian and one more), English ↔ Russian recall stays at 97.4–97.5% with precision of at least 99.8%. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">Full tables</a>. Windows has not been measured yet.</p>
       <p>The source code is open under the MIT license. The app is free, with no ads and no subscriptions.</p>
@@ -301,14 +301,14 @@ kubectl,en,4</code></pre>
   <section class="band split" id="windows" aria-labelledby="windows-title">
     <div>
       <h2 id="windows-title">Windows beta</h2>
-      <p>The same Rust core, a keyboard hook and a tray app. Requires Windows 10 22H2 or Windows 11, x64.</p>
+      <p>The same Rust core, a keyboard hook and a tray app. Requires Windows 10 22H2 or Windows 11, x64 and ARM64.</p>
       <p><a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Download the installer</a></p>
     </div>
     <div>
       <ol class="steps">
         <li>
           <h3>Download the installer</h3>
-          <p>Get <code>TabSwitcher-&lt;version&gt;-x64-setup.exe</code> from the latest release. It installs for the current user and does not need admin rights.</p>
+          <p>Get <code>TabSwitcher-&lt;version&gt;-x64-setup.exe</code> (<code>-arm64-setup.exe</code> on ARM64) from the latest release. It installs for the current user and does not need admin rights.</p>
         </li>
         <li>
           <h3>Get past SmartScreen</h3>
@@ -335,7 +335,7 @@ kubectl,en,4</code></pre>
     <h2 id="roadmap-title">What's next</h2>
     <div>
       <ul class="plan">
-        <li><strong>Windows.</strong> Selection fixes, memory and latency measurements, an ARM64 build.</li>
+        <li><strong>Windows.</strong> Selection fixes, memory and latency measurements.</li>
         <li><strong>More languages.</strong> French and Spanish.</li>
         <li><strong>Signed builds.</strong> So macOS and Windows stop warning at install.</li>
         <li><strong>Package managers.</strong> Homebrew, winget and Scoop.</li>
@@ -357,7 +357,7 @@ kubectl,en,4</code></pre>
       </details>
       <details>
         <summary>Is there a Windows version?</summary>
-        <p>Yes, in beta: Windows 10 22H2 and Windows 11, x64. The installer is not signed yet, so SmartScreen warns on first run. Selection fixes, transliteration and case change do not work on Windows yet. <a href="#windows">How to install</a>.</p>
+        <p>Yes, in beta: Windows 10 22H2 and Windows 11, x64 and ARM64. The installer is not signed yet, so SmartScreen warns on first run. Selection fixes, transliteration and case change do not work on Windows yet. <a href="#windows">How to install</a>.</p>
       </details>
       <details>
         <summary>Why two permissions on Mac?</summary>

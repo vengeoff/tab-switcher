@@ -8,7 +8,7 @@ cask "tab-switcher" do
   url "https://github.com/__OWNER__/__REPO__/releases/download/v#{version}/TabSwitcher-#{version}.dmg",
       verified: "github.com/__OWNER__/__REPO__/"
   name "Tab Switcher"
-  desc "Fixes text typed in the wrong keyboard layout (EN/RU)"
+  desc "Fixes text typed in the wrong keyboard layout"
   homepage "https://__OWNER__.github.io/__REPO__/"
 
   auto_updates true

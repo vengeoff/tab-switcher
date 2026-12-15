@@ -5,7 +5,7 @@ PackageVersion: __VERSION__
 InstallerType: nullsoft
 Scope: user
 UpgradeBehavior: install
-MinimumOSVersion: 10.0.17763.0
+MinimumOSVersion: 10.0.19045.0
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/__OWNER__/__REPO__/releases/download/v__VERSION__/TabSwitcher-__VERSION__-x64-setup.exe

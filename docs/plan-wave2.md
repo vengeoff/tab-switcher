@@ -458,7 +458,7 @@ Files: `crates/win/examples/spike.rs`, `docs/windows.md`.
 
 ### Task 40: `crates/win` — хук, коды клавиш, раскладки (L)
 
-Files: `crates/win/src/{hook,keycodes,layouts}.rs`, `crates/win/examples/dump_layouts.rs`. Deps: `windows` (features: `Win32_UI_Input_KeyboardAndMouse`, `Win32_UI_WindowsAndMessaging`, `Win32_UI_TextServices`, `Win32_System_Threading`, `Win32_Foundation`).
+Files: `crates/win/src/{hook,keycodes,layouts}.rs`, `crates/win/examples/dump_layouts_win.rs`. Deps: `windows` (features: `Win32_UI_Input_KeyboardAndMouse`, `Win32_UI_WindowsAndMessaging`, `Win32_UI_TextServices`, `Win32_System_Threading`, `Win32_Foundation`).
 
 ```rust
 pub fn scan_to_kvk(scan: u16, extended: bool) -> Option<u16>;   // static table, ~70 entries

@@ -85,8 +85,8 @@ Zmierzono na zbiorach ewaluacyjnych z tego repozytorium, rosyjski i angielski, k
 |---|---|
 | Ocena na poziomie słów, 3 201 słów | precyzja 100%, czułość 98,0% |
 | 26 009 słów z prawdziwych zdań, wpisanych w poprawnym układzie | 0 słów zmienionych |
-| Te same zdania wpisane w złym układzie | poprawiono 93,4%, zepsuto 0 słów |
-| To samo, z literówkami w 3% słów | precyzja 99,5%, czułość 96,1% |
+| Te same zdania wpisane w złym układzie | poprawiono 94,3%, zepsuto 0 słów |
+| To samo, z literówkami w 3% słów | precyzja 99,5%, czułość 96,8% |
 | 624 adresy URL, e-maile, ścieżki i fragmenty kodu | 0 zepsutych |
 | Obsługa klawiszy w rdzeniu (benchmark w procesie) | p99 około 4,4 µs |
 | Wykrywanie granicy słowa, łącznie z szukaniem literówek | p99 9 do 13 µs |
@@ -132,9 +132,9 @@ Homebrew: szablon cask znajduje się w [packaging/homebrew](packaging/homebrew/t
 
 ### Windows (beta)
 
-Wymaga Windows 10 22H2 lub Windows 11, x64.
+Wymaga Windows 10 22H2 lub Windows 11, x64 lub ARM64.
 
-1. **Pobierz** `TabSwitcher-<version>-x64-setup.exe` z [Releases](https://github.com/vengeoff/tab-switcher/releases/latest). Instalacja działa dla bieżącego użytkownika i nie wymaga praw administratora.
+1. **Pobierz** `TabSwitcher-<version>-x64-setup.exe` (na ARM64 `-arm64-setup.exe`) z [Releases](https://github.com/vengeoff/tab-switcher/releases/latest). Instalacja działa dla bieżącego użytkownika i nie wymaga praw administratora.
 2. **Przejdź przez SmartScreen.** Instalator nie jest jeszcze podpisany, więc Windows pokazuje „System Windows chronił twój komputer” (Windows protected your PC). Kliknij Więcej informacji, a potem Uruchom mimo to. Niektóre programy antywirusowe oznaczają każdą aplikację, która łączy hook klawiatury z wpisywanym tekstem. Pełny kod źródłowy jest tu, żeby go sprawdzić.
 3. **Znajdź ikonę w zasobniku.** Stamtąd otwierasz ustawienia. Dane znajdują się w `%APPDATA%\TabSwitcher\`.
 

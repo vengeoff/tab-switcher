@@ -85,8 +85,8 @@ Gemessen an den Bewertungsdatensätzen in diesem Repository, Russisch und Englis
 |---|---|
 | Bewertung auf Wortebene, 3 201 Wörter | Präzision 100 %, Trefferquote 98,0 % |
 | 26 009 Wörter aus echten Sätzen, in der richtigen Layout-Belegung getippt | 0 Wörter geändert |
-| Dieselben Sätze in der falschen Belegung | 93,4 % korrigiert, 0 Wörter beschädigt |
-| Dasselbe mit Tippfehlern in 3 % der Wörter | Präzision 99,5 %, Trefferquote 96,1 % |
+| Dieselben Sätze in der falschen Belegung | 94,3 % korrigiert, 0 Wörter beschädigt |
+| Dasselbe mit Tippfehlern in 3 % der Wörter | Präzision 99,5 %, Trefferquote 96,8 % |
 | 624 URLs, E-Mail-Adressen, Pfade und Code-Tokens | 0 beschädigt |
 | Tastenverarbeitung im Kern (Benchmark im Prozess) | p99 etwa 4,4 µs |
 | Entscheidung über Wortgrenzen inklusive Tippfehlersuche | p99 9 bis 13 µs |
@@ -132,9 +132,9 @@ Homebrew: Die Cask-Vorlage liegt in [packaging/homebrew](packaging/homebrew/tab-
 
 ### Windows (Beta)
 
-Benötigt Windows 10 22H2 oder Windows 11, x64.
+Benötigt Windows 10 22H2 oder Windows 11, x64 oder ARM64.
 
-1. **Lade** `TabSwitcher-<version>-x64-setup.exe` von [Releases](https://github.com/vengeoff/tab-switcher/releases/latest) herunter. Die Installation erfolgt für den aktuellen Benutzer und braucht keine Administratorrechte.
+1. **Lade** `TabSwitcher-<version>-x64-setup.exe` (auf ARM64 `-arm64-setup.exe`) von [Releases](https://github.com/vengeoff/tab-switcher/releases/latest) herunter. Die Installation erfolgt für den aktuellen Benutzer und braucht keine Administratorrechte.
 2. **SmartScreen überwinden.** Der Installer ist noch nicht signiert, deshalb zeigt Windows „Windows hat Ihren PC geschützt“ (Windows protected your PC). Klicke auf „Weitere Informationen“ und dann auf „Trotzdem ausführen“. Manche Antivirenprogramme markieren jede App, die einen Tastatur-Hook mit eingegebenem Text kombiniert. Der vollständige Quellcode liegt hier zur Prüfung bereit.
 3. **Finde das Symbol im Infobereich.** Von dort öffnen sich die Einstellungen. Die Daten liegen in `%APPDATA%\TabSwitcher\`.
 

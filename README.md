@@ -83,8 +83,8 @@ Measured on the evaluation sets in this repository, Russian and English, release
 |---|---|
 | Word-level eval, 3 201 words | precision 100%, recall 98.0% |
 | 26 009 words of real sentences typed in the right layout | 0 words changed |
-| The same sentences typed in the wrong layout | 93.4% fixed, 0 words broken |
-| The same, with a typo in 3% of the words | precision 99.5%, recall 96.1% |
+| The same sentences typed in the wrong layout | 94.3% fixed, 0 words broken |
+| The same, with a typo in 3% of the words | precision 99.5%, recall 96.8% |
 | 624 URLs, e-mails, paths and code tokens | 0 broken |
 | Key handling in the core (in-process benchmark) | p99 about 4.4 µs |
 | Word boundary decision, typo search included | p99 9 to 13 µs |
@@ -126,9 +126,9 @@ Homebrew: the cask template is in [packaging/homebrew](packaging/homebrew/tab-sw
 
 ### Windows (beta)
 
-Requires Windows 10 22H2 or Windows 11, x64.
+Requires Windows 10 22H2 or Windows 11, x64 and ARM64.
 
-1. **Download** `TabSwitcher-<version>-x64-setup.exe` from [Releases](https://github.com/vengeoff/tab-switcher/releases/latest). It installs for the current user and does not need admin rights.
+1. **Download** `TabSwitcher-<version>-x64-setup.exe` (`-arm64-setup.exe` on ARM64) from [Releases](https://github.com/vengeoff/tab-switcher/releases/latest). It installs for the current user and does not need admin rights.
 2. **Get past SmartScreen.** The installer is not signed yet, so Windows shows "Windows protected your PC". Click More info, then Run anyway. Some antivirus programs flag any app that combines a keyboard hook with typed input; the full source is here to check.
 3. **Find the tray icon.** Settings open from it. Data lives in `%APPDATA%\TabSwitcher\`.
 

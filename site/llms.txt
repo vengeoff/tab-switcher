@@ -1,6 +1,6 @@
 # Tab Switcher
 
-> Free, open-source (MIT) Punto Switcher alternative. Fixes text typed in the wrong keyboard layout (for example `ghbdtn` becomes `привет`) and switches the layout. Version 0.2.0: macOS 14+ on Apple Silicon, plus a Windows 10 22H2 / 11 x64 beta. Rust core, native SwiftUI menu-bar app on macOS, Tauri tray app on Windows. The site is in Russian and English.
+> Free, open-source (MIT) Punto Switcher alternative. Fixes text typed in the wrong keyboard layout (for example `ghbdtn` becomes `привет`) and switches the layout. Version 0.2.0: macOS 14+ on Apple Silicon, plus a Windows 10 22H2 / 11 beta (x64 and ARM64). Rust core, native SwiftUI menu-bar app on macOS, Tauri tray app on Windows. The site is in Russian and English.
 
 - Languages: Russian, English, Ukrainian, Belarusian, Kazakh, German, Polish; up to four active at once. Pairs with different scripts (such as English and Russian) switch automatically; pairs that are easy to confuse work only on demand (double Shift).
 - Corrects the word after a space, punctuation or Enter; can also correct mid-word when the layout is clearly wrong. Tolerates typos, uses the previous word's language, and fixes short words retroactively (`z ghbdtn` becomes `я привет`).
@@ -9,8 +9,8 @@
 - Learns locally: two undos of a correction stop it for that word; two manual conversions make it automatic; per-language-pair thresholds adapt to the user's undos and manual fixes; "learn from my text" adds words from a chosen file; per-app profiles (strict by default in terminals and code editors); optional low-confidence hint, off by default.
 - Imports and exports word lists: exceptions as TXT (one word per line, `#` comments), autoreplace as CSV `from,to`, learned words as CSV `word,lang,count`.
 - Privacy: keystrokes are not logged or sent. The core makes no network requests; the only network access is the update check in release builds that include the updater (optional on macOS; the Windows beta has a "Check for updates" switch, on by default; an update is installed only after you click "Update").
-- macOS needs Input Monitoring and Accessibility. Releases are not notarized: open with right-click, Open. The Windows installer (`TabSwitcher-<version>-x64-setup.exe`) is unsigned and triggers a SmartScreen warning.
-- Accuracy (Russian and English, bundled evaluation sets): 3 201 words, precision 100%, recall 98.0%; 26 009 words typed in the correct layout, 0 changed; sentences typed in the wrong layout, 93.4% of words fixed, 0 broken; 624 URLs, paths and code tokens, 0 changed. Numbers for the newer languages are not published yet.
+- macOS needs Input Monitoring and Accessibility. Releases are not notarized: open with right-click, Open. The Windows installer (`TabSwitcher-<version>-x64-setup.exe` or `-arm64-setup.exe`) is unsigned and triggers a SmartScreen warning.
+- Accuracy (Russian and English, bundled evaluation sets): 3 201 words, precision 100%, recall 98.0%; 26 009 words typed in the correct layout, 0 changed; sentences typed in the wrong layout, 94.3% of words fixed, 0 broken; 624 URLs, paths and code tokens, 0 changed. Per-pair results (precision, recall): en-uk 99.9%, 96.0%; en-be 100%, 97.1%; ru-de 100%, 98.2%; ru-pl 100%, 98.2%. Other pairs are hotkey only.
 - Performance on an M1 Pro: about 4.4 µs p99 per key in the core, 9 to 13 µs p99 for the word-boundary decision, 0% idle CPU, about 28 MB memory (estimate). Windows is not measured yet.
 - Compared with Punto Switcher for Mac: open source, TXT/CSV import and export, on-device learning with a visible, editable list, no telemetry.
 - Not available for Intel Macs. Planned, no dates: Windows selection fixes, French and Spanish, signed builds, Homebrew, winget and Scoop.
