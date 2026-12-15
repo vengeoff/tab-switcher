@@ -4,6 +4,14 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Dry run: builds the DMG and the Windows installers as version 0.0.0 and keeps them as
+  # workflow artifacts; no release, no Pages deploy. `gh workflow run release.yml --ref dev`
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build only, upload workflow artifacts, publish nothing
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -22,6 +30,7 @@ jobs:
       contents: write # create the GitHub Release
     env:
       TAG: ${{ github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       OWNER: ${{ github.repository_owner }}
       REPO_NAME: ${{ github.event.repository.name }}
       # The app supports macOS 14: cargo, swiftc and ld all read this.
@@ -59,6 +68,7 @@ jobs:
       - name: Version
         run: |
           VERSION=${TAG#v}
+          if [ "$DRY_RUN" = true ]; then VERSION=0.0.0; fi
           if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Tag $TAG is not vMAJOR.MINOR.PATCH"
             exit 1
@@ -186,7 +196,17 @@ jobs:
             --maximum-deltas 0 -o "$RUNNER_TEMP/appcast.xml" dist
           cat "$RUNNER_TEMP/appcast.xml"
 
+      - name: Dry-run artifact
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: GitHub Release
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -225,6 +245,7 @@ jobs:
       actions: read # SignPath reads the unsigned artifact
     env:
       TAG: ${{ github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       OWNER: ${{ github.repository_owner }}
       REPO_NAME: ${{ github.event.repository.name }}
       TAURI_CLI: "@tauri-apps/cli@2.13.1"
@@ -239,6 +260,7 @@ jobs:
       - name: Version
         run: |
           VERSION=${TAG#v}
+          if [ "$DRY_RUN" = true ]; then VERSION=0.0.0; fi
           {
             echo "VERSION=$VERSION"
             echo "X64=TabSwitcher-$VERSION-x64-setup.exe"
@@ -321,7 +343,17 @@ jobs:
               "windows-aarch64": {url: $arm, signature: $armsig}}}' > dist/latest.json
           cat dist/latest.json
 
+      - name: Dry-run artifact
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installers
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload to the GitHub Release
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -357,7 +389,7 @@ jobs:
   # the Windows job (latest.json) but still deploys the mac appcast if that job fails.
   pages:
     needs: [release, windows]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     permissions:
       contents: read
       pages: write
