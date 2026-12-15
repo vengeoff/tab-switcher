@@ -222,6 +222,7 @@ jobs:
             --title "Tab Switcher $VERSION" --notes "$notes" --generate-notes
 
       - name: Homebrew cask
+        if: env.DRY_RUN != 'true'
         run: |
           sha=$(cut -d ' ' -f 1 "dist/$DMG.sha256")
           cask=$(sed -e '/^#/d' -e "s/__VERSION__/$VERSION/" -e "s/__SHA256__/$sha/" \
