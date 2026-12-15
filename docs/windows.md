@@ -21,7 +21,7 @@ The layout wait (≤ 100 ms) is inside the hold, so the keys typed during a swit
 
 Keycodes in `settings.toml` are macOS `kVK_*` on both platforms (`crates/win/src/keycodes.rs` maps PC scancodes to them). Modifier names: `cmd` = Win, `opt` = Alt, `ctrl` = Ctrl. Left Ctrl + Right Alt (AltGr) counts as `opt`.
 
-Windows defaults replace the macOS ones, which use Ctrl+Alt (AltGr on PL and DE layouts). The service applies them at start to every hotkey still at its macOS default (`keycodes::windows_hotkeys`, to move into `Settings::default()` in Task 43):
+Windows defaults replace the macOS ones, which use Ctrl+Alt (AltGr on PL and DE layouts). They are the `Settings::default()` of a Windows build (`cfg!(windows)`):
 
 | Command | Default | Keys |
 |---------|---------|------|
@@ -38,7 +38,7 @@ Convert selection, transliterate and toggle case need a clipboard path on Window
 ## Password fields, elevated windows, apps (Task 42)
 
 - App: `EVENT_SYSTEM_FOREGROUND` (out of context, on the hook thread) gives the lowercase exe name; for `applicationframehost.exe` the AUMID of the process owning the `Windows.UI.Core.CoreWindow` child. A change resets the engine.
-- Password fields: a classic Edit (or RichEdit, WinForms TextBox) with `ES_PASSWORD` is checked in the hook, once per focused window. UI Automation focus events on an MTA thread cache `IsPassword` in an `AtomicBool`; the hook only reads it. UIA always runs for now: the setting "detect password fields in browsers" (default on) needs a core settings field and the UI (Task 43).
+- Password fields: a classic Edit (or RichEdit, WinForms TextBox) with `ES_PASSWORD` is checked in the hook, once per focused window. UI Automation focus events on an MTA thread cache `IsPassword` in an `AtomicBool`; the hook only reads it. UIA runs only with `browser_passwords` on (default; "Распознавать поля пароля в браузерах" in the settings), and starts or stops when it changes.
 - Elevated foreground app: `TokenElevation` of its process; a token we may not open counts as elevated. The engine pauses there and `Event::Elevated` drives the tray icon. Only the Pause hotkey works, as in a password field.
 - Mouse buttons arrive as Raw Input on a message-only window and reset the engine. `VK_PROCESSKEY` (IME) resets it too.
 

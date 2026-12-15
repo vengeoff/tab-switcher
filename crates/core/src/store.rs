@@ -446,6 +446,9 @@ bad,yy,1
             early_switch: false,
             sound: true,
             excluded_apps: vec![s("com.apple.Terminal"), s("com.googlecode.iterm2")],
+            hotkey_convert_selection: s("opt+shift+49"),
+            hotkey_transliterate: s("ctrl+opt+17"),
+            hotkey_toggle_case: s("ctrl+opt+8"),
             hotkey_pause: s("ctrl+opt+shift+35"),
             key_delay_us: 300,
             ..Settings::default()

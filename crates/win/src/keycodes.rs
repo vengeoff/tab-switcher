@@ -2,7 +2,6 @@
 //! from the hook's own events, and the Windows hotkey defaults. Pure, no system calls.
 
 use tabswitcher_core::hotkey::{CMD, CTRL, OPT, SHIFT};
-use tabswitcher_core::settings::Settings;
 
 /// (set-1 scancode, extended flag, kVK). Positions follow the ISO fixtures of the core: the key
 /// left of `1` is kVK 10, the extra ISO key left of `Z` is 50. Pause, Scroll Lock and Print Screen
@@ -196,40 +195,9 @@ impl Mods {
     }
 }
 
-/// Windows defaults for the hotkeys still at the macOS defaults (Ctrl+Alt is AltGr on PL/DE
-/// layouts). Punto Switcher's keys: Windows, Office and browsers bind nothing to Pause (F15)
-/// or Scroll Lock (F14) with Shift or Alt; Ctrl+Pause is Break, Ctrl+Scroll Lock a crash-dump
-/// trigger. Double Shift stays. Returns whether anything changed.
-// TODO(T43): move to Settings::default cfg(windows)
-pub fn windows_hotkeys(s: &mut Settings) -> bool {
-    let mac = Settings::default();
-    let mut changed = false;
-    for (field, mac, win) in [
-        (
-            &mut s.hotkey_convert_selection,
-            mac.hotkey_convert_selection,
-            "shift+113",
-        ),
-        (
-            &mut s.hotkey_transliterate,
-            mac.hotkey_transliterate,
-            "opt+107",
-        ),
-        (&mut s.hotkey_toggle_case, mac.hotkey_toggle_case, "opt+113"),
-        (&mut s.hotkey_pause, mac.hotkey_pause, "shift+107"),
-    ] {
-        if *field == mac {
-            *field = win.into();
-            changed = true;
-        }
-    }
-    changed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tabswitcher_core::hotkey::{self, Hotkey};
     use tabswitcher_core::layout::{KeyMap, Lang};
 
     #[test]
@@ -323,27 +291,5 @@ mod tests {
         m.key(VK_CAPITAL, true);
         m.key(VK_CAPITAL, false);
         assert!(m.caps);
-    }
-
-    #[test]
-    fn windows_defaults_replace_mac_defaults_only() {
-        let mut s = Settings {
-            hotkey_pause: "shift+100".into(),
-            ..Settings::default()
-        };
-        assert!(windows_hotkeys(&mut s));
-        assert!(!windows_hotkeys(&mut s));
-        assert_eq!(s.hotkey_pause, "shift+100");
-        assert_eq!(s.hotkey_convert_last, "double:shift");
-        assert_eq!(
-            hotkey::parse(&s.hotkey_convert_selection),
-            Some(Hotkey::Combo {
-                mods: SHIFT,
-                keycode: 113
-            })
-        );
-        for h in [&s.hotkey_transliterate, &s.hotkey_toggle_case] {
-            assert!(hotkey::parse(h).is_some(), "{h}");
-        }
     }
 }

@@ -37,6 +37,9 @@ pub struct Settings {
     pub apps: BTreeMap<String, AppProfile>,
     /// Low-confidence hint (Task 29).
     pub hint: bool,
+    /// Windows: watch UI Automation focus to find password fields in browsers. It turns on the
+    /// accessibility tree in Chromium browsers, which costs them memory and CPU.
+    pub browser_passwords: bool,
 }
 
 /// Per-app overrides (Task 27). `excluded_apps` stays the "off completely" list.
@@ -116,6 +119,14 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
+        // Windows: Ctrl+Alt is AltGr on PL/DE layouts. Punto Switcher's keys instead: nothing in
+        // Windows, Office or browsers binds Pause (F15) or Scroll Lock (F14) with Shift or Alt;
+        // Ctrl+Pause is Break, Ctrl+Scroll Lock a crash-dump trigger. Double Shift stays.
+        let [selection, transliterate, toggle_case, pause] = if cfg!(windows) {
+            ["shift+113", "opt+107", "opt+113", "shift+107"]
+        } else {
+            ["opt+shift+49", "ctrl+opt+17", "ctrl+opt+8", "ctrl+opt+35"]
+        };
         Settings {
             version: Settings::VERSION,
             enabled: true,
@@ -126,15 +137,16 @@ impl Default for Settings {
             sound: false,
             excluded_apps: Vec::new(),
             hotkey_convert_last: "double:shift".into(),
-            hotkey_convert_selection: "opt+shift+49".into(),
-            hotkey_transliterate: "ctrl+opt+17".into(),
-            hotkey_toggle_case: "ctrl+opt+8".into(),
-            hotkey_pause: "ctrl+opt+35".into(),
+            hotkey_convert_selection: selection.into(),
+            hotkey_transliterate: transliterate.into(),
+            hotkey_toggle_case: toggle_case.into(),
+            hotkey_pause: pause.into(),
             key_delay_us: 0,
             languages: Vec::new(),
             layouts: BTreeMap::new(),
             apps: BTreeMap::new(),
             hint: false,
+            browser_passwords: true,
         }
     }
 }

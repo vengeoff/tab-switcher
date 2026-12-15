@@ -548,15 +548,6 @@ impl Service {
                 warnings.push(w);
             }
         }
-        // TODO(T43): move to Settings::default cfg(windows)
-        let mut changed = false;
-        if session
-            .update(|s| changed = keycodes::windows_hotkeys(s))
-            .is_ok()
-            && changed
-        {
-            let _ = session.save(true);
-        }
         let s = session.settings();
         let (jobs, rx) = mpsc::channel();
         let inner = Arc::new(Inner {
@@ -601,8 +592,10 @@ impl Service {
         };
         let (stop_saver, rx) = mpsc::channel::<()>();
         let i = inner.clone();
-        // TODO(T43): behind the setting "detect password fields in browsers" (default on).
-        let uia = Uia::start(inner.password.clone());
+        let uia = s
+            .browser_passwords
+            .then(|| Uia::start(inner.password.clone()))
+            .flatten();
         let saver = thread::spawn(move || {
             while rx.recv_timeout(SAVE_EVERY) == Err(RecvTimeoutError::Timeout) {
                 // A failed write is retried next time (save_failed).
@@ -663,6 +656,18 @@ impl Service {
     /// Settings that fail `Settings::validate` are refused and nothing changes.
     pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Result<(), session::Error> {
         self.inner.update(f)?;
+        let on = self.inner.session.settings().browser_passwords;
+        if let Some(t) = lock(&self.threads).as_mut()
+            && t.uia.is_some() != on
+        {
+            match t.uia.take() {
+                Some(u) => {
+                    u.stop();
+                    self.inner.password.store(false, Relaxed);
+                }
+                None => t.uia = Uia::start(self.inner.password.clone()),
+            }
+        }
         Ok(self.inner.session.save(true)?)
     }
 

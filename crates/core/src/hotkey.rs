@@ -150,9 +150,30 @@ impl DoubleShift {
 mod tests {
     use super::*;
 
+    /// The macOS defaults; Windows has its own (`Settings::default`).
+    fn mac() -> Settings {
+        Settings {
+            hotkey_convert_selection: "opt+shift+49".into(),
+            hotkey_transliterate: "ctrl+opt+17".into(),
+            hotkey_toggle_case: "ctrl+opt+8".into(),
+            hotkey_pause: "ctrl+opt+35".into(),
+            ..Settings::default()
+        }
+    }
+
     #[test]
     fn parses_defaults_and_rejects_junk() {
-        let s = Settings::default();
+        let d = Settings::default();
+        for h in [
+            &d.hotkey_convert_last,
+            &d.hotkey_convert_selection,
+            &d.hotkey_transliterate,
+            &d.hotkey_toggle_case,
+            &d.hotkey_pause,
+        ] {
+            assert!(parse(h).is_some(), "{h}");
+        }
+        let s = mac();
         assert_eq!(parse(&s.hotkey_convert_last), Some(Hotkey::DoubleShift));
         assert_eq!(
             parse(&s.hotkey_convert_selection),
@@ -187,7 +208,7 @@ mod tests {
 
     #[test]
     fn matching_and_pause_only_while_disabled() {
-        let mut s = Settings::default();
+        let mut s = mac();
         let h = Hotkeys::from_settings(&s);
         assert_eq!(h.double_shift(false), Some(Command::ConvertLast));
         assert_eq!(
