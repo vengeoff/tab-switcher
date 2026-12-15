@@ -212,29 +212,29 @@ Two active languages, measured ungated:
 | eval-ru-de | 6 235 | 3 024 | 1.0000 | 0.9821 | 4 454/0 | Auto |
 | eval-ru-pl | 5 639 | 2 426 | 0.9996 | 0.9819 | 3 252/0 | Auto |
 
-Three active languages, as the engine runs them: a `ManualOnly` partner's reading competes but never wins, and a row meant for it counts as keep. Each row runs with `Ctx::recent` naming the layout of its language (the user writes in it). Per Auto pair inside the file:
+Three active languages, as the engine runs them: a `ManualOnly` partner's reading competes but never wins, and a row meant for it counts as keep. Each row runs with `Ctx::recent` naming the layout of its language (the user writes in it). The last column runs the same rows with `Ctx::recent` empty (cold start, nothing typed yet) and counts a switch to the right text as a hit: with RU and UK alike the layout is a guess, the text is not. It must stay >= 0.89 (`COLD_RECALL`). With `Ctx::recent` naming the other layout of the script, recall by text is within 0.003 of it (printed, not asserted). Per Auto pair inside the file:
 
-| file | pair | exp_sw | precision | recall | file early ok/bad |
-|---|---|---:|---:|---:|---:|
-| eval-multi-en-ru-uk | en-ru | 3 017 | 0.9986 | 0.9735 | 6 586/7 |
-| | en-uk | 3 015 | 0.9993 | 0.9572 | |
-| eval-multi-en-ru-be | en-ru | 3 017 | 0.9990 | 0.9751 | 7 322/32 |
-| | en-be | 3 016 | 0.9986 | 0.9735 | |
-| eval-multi-en-ru-kk | en-ru | 3 017 | 0.9990 | 0.9741 | 3 639/2 |
-| eval-multi-en-ru-de | en-ru | 3 017 | 0.9983 | 0.9745 | 7 377/7 |
-| | ru-de | 3 025 | 0.9973 | 0.9828 | |
-| eval-multi-en-ru-pl | en-ru | 3 017 | 0.9997 | 0.9745 | 6 559/0 |
-| | ru-pl | 2 369 | 0.9996 | 0.9865 | |
+| file | pair | exp_sw | precision | recall | file early ok/bad | recall by text, cold |
+|---|---|---:|---:|---:|---:|---:|
+| eval-multi-en-ru-uk | en-ru | 3 017 | 0.9986 | 0.9735 | 6 586/2 | 0.9387 |
+| | en-uk | 3 015 | 0.9993 | 0.9572 | | 0.9211 |
+| eval-multi-en-ru-be | en-ru | 3 017 | 0.9990 | 0.9751 | 7 322/2 | 0.8992 |
+| | en-be | 3 016 | 0.9986 | 0.9735 | | 0.9038 |
+| eval-multi-en-ru-kk | en-ru | 3 017 | 0.9997 | 0.9741 | 3 639/2 | 0.9741 |
+| eval-multi-en-ru-de | en-ru | 3 017 | 0.9983 | 0.9745 | 7 377/0 | 0.9456 |
+| | ru-de | 3 025 | 0.9973 | 0.9828 | | 0.9534 |
+| eval-multi-en-ru-pl | en-ru | 3 017 | 0.9997 | 0.9745 | 6 559/0 | 0.9748 |
+| | ru-pl | 2 369 | 0.9996 | 0.9865 | | 0.9865 |
 
 - en/pl: the Polish Pro base level is the US layout, so no reading differs. Polish letters sit on Option, and there is nothing to detect. The pair is hotkey-only by construction. Option+F types `ń` like Option+N on Polish Pro (checked with `dump_layouts`).
 - en/kk: English words typed on the Kazakh layout read as plausible Kazakh. The Kazakh model is built from a small corpus that is full of Russian loanwords. ru/kk: the Russian letters sit on the same keys in both layouts. Only Kazakh-specific letters differ, and they land on the RU digit row.
 - en/de: QWERTZ differs from QWERTY only on y/z and punctuation, so few readings differ and most are not words.
 - ru/uk and ru/be: most readings differ by one letter (`ы`/`і`), and both are plausible.
-- Same text in two layouts (`ghbdtn` reads `привет` in RU and UK) is one candidate in `decide`. Its layout: `ctx.prev`, else the layout of that script typed in last (`Ctx::recent`, kept by the engine), else an Auto partner of the typed layout, else the best score. By score alone RU won 569 of 572 Ukrainian words, and the user was then stuck in a `ManualOnly` pair. Two different texts within `MULTI_MARGIN` (`правилами` in RU, `правіламі` in BE) go to `ctx.prev`, else to the layout in `Ctx::recent`, else keep. Before this, recall of en/ru with a third layout was 0.65–0.83 (review T31B–36).
-- `decide_prefix` does not merge: an early switch whose reading another layout shares (`прив` in RU and UK) waits for the word's end unless `ctx.prev` or `Ctx::recent` names that layout. Without that, en/ru/uk had 160 bad early switches instead of 7.
+- Same text in two layouts (`ghbdtn` reads `привет` in RU and UK) is one candidate in `decide`. Its layout: `ctx.prev`, else the layout of that script typed in last (`Ctx::recent`, kept by the engine), else an Auto partner of the typed layout, else the best score. By score alone RU won 569 of 572 Ukrainian words, and the user was then stuck in a `ManualOnly` pair. A `ManualOnly` layout that reads the same text as an Auto one is no candidate at all: with `Ctx::recent` on KK, en/ru recall in en/ru/kk fell to 0.551 because KK took the word and the engine dropped it. Now it stays 0.974 whatever `Ctx::recent` says. The price: 420 Kazakh words typed in EN get their (right) text in RU, and the layout is left to the hotkey; they are counted neither as hits nor as false switches. Two different texts within `MULTI_MARGIN` (`правилами` in RU, `правіламі` in BE) go to `ctx.prev`, else to the layout in `Ctx::recent`, else keep. Before this, recall of en/ru with a third layout was 0.65–0.83 (review T31B–36).
+- `decide_prefix` does not merge: an early switch to a layout with another active layout of the same script (RU next to UK, BE or KK; EN next to DE or PL) waits for the word's end unless `ctx.prev` or `Ctx::recent` names that layout. Only a shared reading (`прив` in RU and UK) left 7/32/7 bad early switches in en/ru/uk, en/ru/be and en/ru/de (160 with no rule); this leaves 2/2/0. With `Ctx::recent` empty it costs 4–9% of early switches; the word boundary fixes those words.
 - The engine early-switches next to a `ManualOnly` partner too; only the result is filtered to Auto pairs, as at the word boundary.
 - A typed dictionary word whose letters read as punctuation in the other layout is kept: `беру` (`,the`), `бег` (`,tu`), `бюя` (`,.z`), `бук` (`,er`), `жжёшь` (`;;\im`). They are hand keep rows in `eval.tsv`. A non-word keeps switching: `Эцрфе` is `"What`, `хзфслфпуъ` is `[package]`.
-- Automatic language choice (macOS, empty `languages`): from the current layout's language, every installed language that is an Auto pair with all chosen so far, so usually en+ru (en+uk for a Ukrainian current layout). `ManualOnly` languages are only added in Settings. Windows still takes every supported language (`crates/win/src/layouts.rs`).
+- Automatic language choice (macOS and Windows, empty `languages`, `settings::auto_languages`): from the first installed language in `Lang` order, every installed language that is an Auto pair with all chosen so far, so usually en+ru whatever layout is active at launch. `ManualOnly` languages are only added in Settings.
 - `decide` p99 after a warm-up pass, every other active language as a candidate, over `eval.tsv`, release build: 26.5 µs (one candidate, `eval`), 27.1 µs (en, ru), 53.2 µs (+uk), 63.0 µs (+de). Both are asserted <= 100 µs; before the warm-up the first rows timed page faults (125.96 µs).
 
 ## Assertions

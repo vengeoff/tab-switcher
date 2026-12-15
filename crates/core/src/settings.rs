@@ -6,16 +6,18 @@ use std::collections::BTreeMap;
 /// Each extra candidate language adds false switches and `decide` cost.
 pub const MAX_LANGUAGES: usize = 4;
 
-/// Languages chosen automatically: from the current layout's language (else each installed one
-/// in turn), every installed language that is an Auto pair with all chosen so far. A
-/// `ManualOnly` partner (UK next to RU) would cut recall of the pairs around it: it is only
+/// Languages chosen automatically: from the first installed language (in `Lang` order, so the
+/// set does not depend on the layout active at launch), else the next, every installed language
+/// that is an Auto pair with all chosen so far. A `ManualOnly` partner (UK next to RU) would cut recall of the pairs around it: it is only
 /// added by hand. None if no two installed languages are an Auto pair.
-pub fn auto_languages(cur: Option<Lang>, installed: &[Lang]) -> Option<Vec<Lang>> {
-    cur.iter()
-        .chain(installed)
+pub fn auto_languages(installed: &[Lang]) -> Option<Vec<Lang>> {
+    let mut installed = installed.to_vec();
+    installed.sort();
+    installed
+        .iter()
         .map(|&start| {
             let mut set = vec![start];
-            for &l in installed {
+            for &l in &installed {
                 if set.len() < MAX_LANGUAGES
                     && set.iter().all(|&m| pair_mode(l, m) == PairMode::Auto)
                 {
@@ -191,18 +193,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_languages_take_auto_pairs_from_the_current_layout() {
+    fn auto_languages_take_auto_pairs_in_lang_order() {
         use Lang::*;
-        let all = [En, Ru, Uk, Be, Kk, De, Pl];
-        assert_eq!(auto_languages(Some(En), &all), Some(vec![En, Ru]));
-        assert_eq!(auto_languages(None, &all), Some(vec![En, Ru]));
-        assert_eq!(auto_languages(Some(Uk), &[En, Ru, Uk]), Some(vec![En, Uk]));
         assert_eq!(
-            auto_languages(Some(De), &[En, Ru, De, Pl]),
-            Some(vec![Ru, De])
+            auto_languages(&[Pl, De, Kk, Be, Uk, Ru, En]),
+            Some(vec![En, Ru])
         );
-        assert_eq!(auto_languages(Some(Kk), &[En, Ru, Kk]), Some(vec![En, Ru]));
-        assert_eq!(auto_languages(Some(En), &[En, Kk]), None);
+        assert_eq!(auto_languages(&[Uk, Ru, En]), Some(vec![En, Ru]));
+        assert_eq!(auto_languages(&[En, Uk, Kk]), Some(vec![En, Uk]));
+        assert_eq!(auto_languages(&[Pl, De, Ru]), Some(vec![Ru, De]));
+        assert_eq!(auto_languages(&[En, Kk]), None);
     }
 
     #[test]

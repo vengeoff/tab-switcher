@@ -426,10 +426,11 @@ impl Detector {
 
     /// None = keep; Some(l) = switch to layout `l`. `cands`: the same keys read in the other
     /// layouts. Every reading that would win against `typed` alone (`decide_pair`) is a
-    /// candidate; a reading equal to `typed` never is. One candidate wins outright. Layouts that
-    /// read the same text are one candidate (`pick_layout`); of several texts, the best `score`
-    /// wins by MULTI_MARGIN, else `ctx.prev` or else the layout in `ctx.recent` if it is one of
-    /// them (`правилами` in RU and `правіламі` in BE), else keep.
+    /// candidate; a reading equal to `typed` never is, nor a ManualOnly reading an Auto layout
+    /// shares. One candidate wins outright. Layouts that read the same text are one candidate
+    /// (`pick_layout`); of several texts, the best `score` wins by MULTI_MARGIN, else `ctx.prev`
+    /// or else the layout in `ctx.recent` if it is one of them (`правилами` in RU and `правіламі`
+    /// in BE), else keep.
     pub fn decide(
         &self,
         typed: &str,
@@ -439,10 +440,15 @@ impl Detector {
         app: &str,
         ctx: Ctx,
     ) -> Option<Lang> {
+        // A ManualOnly layout reading the same text as an Auto one is never picked: the engine
+        // drops it, and the word would stay unfixed when `ctx.recent` names it (KK next to RU).
+        let auto = |l| pair_mode(typed_lang, l) == PairMode::Auto;
+        let shadowed = |l, o| !auto(l) && cands.iter().any(|&(a, ra)| a != l && ra == o && auto(a));
         let mut sw = [(Lang::En, "", 0.0); MAX_LANGS];
         let mut k = 0;
         for &(l, o) in cands {
             if o == typed
+                || shadowed(l, o)
                 || self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) != Decision::Switch
             {
                 continue;
@@ -679,14 +685,18 @@ impl Detector {
             o != typed && letters(o, l).is_some_and(|o| om.has_prefix(&o, om.top_prefix))
         };
         let mut sw = cands.iter().filter(|&&(l, o)| starts_word(l, o));
-        let &(first, text) = sw.next()?;
+        let &(first, _) = sw.next()?;
         if sw.next().is_none() {
-            // Another layout reads the same text (`прив` in RU and UK) but starts no frequent word
-            // there: only a layout the context names, else wait for the word to end.
-            let same = cands.iter().any(|&(l, o)| l != first && o == text);
-            let named =
-                ctx.prev == Some(first) || ctx.recent[first.script() as usize] == Some(first);
-            return (!same || named).then_some(first);
+            // Another active layout of its script may be the one meant (`прив` in RU and UK, or
+            // `gkfnys` read as a UK word for RU text): only a layout the context names, else wait
+            // for the word to end.
+            let script = first.script();
+            let rival = typed_lang.script() == script
+                || cands
+                    .iter()
+                    .any(|&(l, _)| l != first && l.script() == script);
+            let named = ctx.prev == Some(first) || ctx.recent[script as usize] == Some(first);
+            return (!rival || named).then_some(first);
         }
         ctx.prev
             .filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)))
@@ -1127,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn same_text_is_one_candidate_and_context_picks_the_layout() {
+    fn same_text_goes_to_the_auto_partner_and_context_picks_the_layout() {
         let km = KeyMap::en_ru_xx();
         let det = Detector::embedded(&[En, Ru, Xx]);
         let (ru, xx) = (km.convert("ghbdtn", En, Ru), km.convert("ghbdtn", En, Xx));
@@ -1147,12 +1157,15 @@ mod tests {
                 },
             )
         };
-        // ctx.prev, then the Cyrillic layout used last, then the Auto partner of EN.
-        assert_eq!(decide(None, None), Some(Ru));
-        assert_eq!(decide(Some(En), None), Some(Ru));
-        assert_eq!(decide(None, Some(Xx)), Some(Xx));
-        assert_eq!(decide(Some(Xx), Some(Ru)), Some(Xx));
-        assert_eq!(decide(Some(Ru), Some(Xx)), Some(Ru));
+        // XX is hotkey only next to EN: RU reads the same text, so RU whatever the context.
+        for (prev, recent) in [
+            (None, None),
+            (Some(En), None),
+            (None, Some(Xx)),
+            (Some(Xx), Some(Xx)),
+        ] {
+            assert_eq!(decide(prev, recent), Some(Ru));
+        }
         let prefix = |prev| {
             det.decide_prefix(
                 "ghbd",

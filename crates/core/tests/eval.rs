@@ -26,6 +26,10 @@ impl Evidence for Defaults {
 /// (`eval-multi-*`); a pair alone allows none.
 const MULTI_EARLY_BAD: f64 = 0.005;
 
+/// Recall of an Auto pair in a multi file before any layout was used (`Ctx::recent` empty): the
+/// word boundary still fixes most, but a same-script rival costs some (`eval-multi-en-ru-be`).
+const COLD_RECALL: f64 = 0.89;
+
 /// The eval pairs EN with RU.
 fn other(l: Lang) -> Lang {
     if l == Lang::En { Lang::Ru } else { Lang::En }
@@ -194,7 +198,8 @@ fn eval() {
 /// files are measured ungated, so the table backs `pair_mode`; multi files never switch to a
 /// `ManualOnly` partner, as the engine does: its reading competes but cannot win. A multi row
 /// runs with `Ctx::recent` naming the layout of its text (the user writes in it), and an Auto
-/// pair in it needs the same bar. Fails for an `Auto` pair below the bar or a wrong early switch.
+/// pair in it needs the same bar. Before any layout is used (`Ctx::recent` empty) its recall by text needs
+/// `COLD_RECALL`. Fails for an `Auto` pair below the bar or a wrong early switch.
 #[test]
 fn pairs() {
     let ev = Defaults::load();
@@ -222,6 +227,10 @@ fn pairs() {
         det.set_keymap(km.clone());
         let (mut t, mut wrong) = (Tally::default(), Vec::new());
         let mut by_pair: BTreeMap<(Lang, Lang), Tally> = BTreeMap::new();
+        // Recall by text per pair with `Ctx::recent` empty, and naming the other layout of the
+        // script (multi files): with RU and UK alike the layout is a guess, the text is not.
+        let mut cold: [BTreeMap<(Lang, Lang), Tally>; 2] = Default::default();
+        let mut same_text = 0;
         // Early switches: to the intended layout, and any other (a keep row or a wrong layout).
         let (mut early_ok, mut early_bad) = (0, 0);
         for line in std::fs::read_to_string(dir.join(f)).unwrap().lines() {
@@ -253,7 +262,13 @@ fn pairs() {
                     },
                 )
                 .filter(auto);
-            if typed.chars().count() >= 3 {
+            // The text a switch writes is the meant one: in an Auto partner of a word meant in a
+            // `ManualOnly` layout (KK `сәлем` without its own letters, read alike in RU) only the
+            // layout is left to the hotkey. Neither a hit nor a false switch.
+            let text_ok = |g: Lang| km.convert(typed, l, g) == km.convert(typed, l, meant);
+            let manual_text = multi && want.is_none() && got.is_some_and(text_ok);
+            same_text += manual_text as u32;
+            if typed.chars().count() >= 3 && !manual_text {
                 t.0 += (want.is_some() && got == want) as u32;
                 t.1 += (got.is_some() && got != want) as u32;
                 t.2 += want.is_some() as u32;
@@ -267,6 +282,25 @@ fn pairs() {
                 }
                 if let Some(to) = got.filter(|_| got != want) {
                     by_pair.entry((l.min(to), l.max(to))).or_default().1 += 1;
+                }
+                // Cold start (no layout used yet) and the other layout of the script used last.
+                if let Some(w) = want.filter(|_| multi) {
+                    let other = langs
+                        .iter()
+                        .copied()
+                        .find(|&o| o != meant && o.script() == meant.script());
+                    for (i, r) in [None, other.or(Some(meant))].into_iter().enumerate() {
+                        let mut recent = [None; 2];
+                        recent[meant.script() as usize] = r;
+                        let ctx = Ctx {
+                            recent,
+                            ..Ctx::default()
+                        };
+                        let g = det.decide(typed, l, &cands, &ev, "", ctx).filter(auto);
+                        let p = &mut cold[i].entry((l.min(w), l.max(w))).or_default();
+                        p.0 += g.is_some_and(text_ok) as u32;
+                        p.2 += 1;
+                    }
                 }
                 if got != want {
                     wrong.push(format!("{l:?}\t{typed}\twant {want:?}, got {got:?}"));
@@ -332,6 +366,25 @@ fn pairs() {
             // An Auto pair keeps its bar next to a third layout.
             if mode == PairMode::Auto && (p.precision() < 0.995 || p.recall() < 0.95) {
                 failed.push(format!("{f} {}-{}", a.code(), b.code()));
+            }
+        }
+        if same_text > 0 {
+            println!("  {same_text} words meant in a ManualOnly layout got its text (not counted)");
+        }
+        for (pair, p) in &cold[0] {
+            let w = &cold[1][pair];
+            println!(
+                "  {:<24} recent=None R(text) {:.4}, recent=wrong R(text) {:.4} (info)",
+                format!("{}-{}", pair.0.code(), pair.1.code()),
+                p.recall(),
+                w.recall()
+            );
+            if p.recall() < COLD_RECALL {
+                failed.push(format!(
+                    "{f} {}-{} recent=None",
+                    pair.0.code(),
+                    pair.1.code()
+                ));
             }
         }
         for w in wrong.iter().take(15) {

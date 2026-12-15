@@ -58,7 +58,7 @@ You type in the wrong layout and press Space. Tab Switcher erases `ghbdtn`, type
 
 ## Languages
 
-Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Up to four can be active at once, one layout per language. Layout variants such as ABC, US, Russian and Russian PC are read from the layouts installed on your machine. On macOS it takes by default the language of the current layout and its automatic partners, usually English and Russian; hotkey-only languages are turned on by hand in Settings.
+Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Up to four can be active at once, one layout per language. Layout variants such as ABC, US, Russian and Russian PC are read from the layouts installed on your machine. By default it takes the installed languages that switch automatically with each other, starting from English, usually English and Russian; hotkey-only languages are turned on by hand in Settings.
 
 Pairs with different scripts (Cyrillic and Latin) give clear junk when typed in the wrong layout, so they can switch automatically. When two languages share a script or most of their words, a mistake is hard to tell from a real word: such pairs work by hotkey only (double Shift), and they never switch on their own. Each pair gets its mode from its own evaluation run, and a pair that misses the quality bar ships as hotkey only.
 

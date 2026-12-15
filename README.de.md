@@ -60,7 +60,7 @@ Du tippst im falschen Layout und drückst die Leertaste. Tab Switcher löscht `g
 
 ## Sprachen
 
-Russisch, Englisch, Ukrainisch, Belarussisch, Kasachisch, Deutsch und Polnisch. Bis zu vier können gleichzeitig aktiv sein, jeweils mit einem Layout pro Sprache. Layoutvarianten wie ABC, US, Russian und Russian PC werden aus den auf deinem Rechner installierten Layouts gelesen. Unter macOS sind standardmäßig die Sprache der aktuellen Belegung und ihre automatischen Partner aktiv, meist Englisch und Russisch; Sprachen nur per Tastenkürzel werden in den Einstellungen von Hand eingeschaltet.
+Russisch, Englisch, Ukrainisch, Belarussisch, Kasachisch, Deutsch und Polnisch. Bis zu vier können gleichzeitig aktiv sein, jeweils mit einem Layout pro Sprache. Layoutvarianten wie ABC, US, Russian und Russian PC werden aus den auf deinem Rechner installierten Layouts gelesen. Standardmäßig sind die installierten Sprachen aktiv, die automatisch miteinander wechseln, beginnend mit Englisch, meist Englisch und Russisch; Sprachen nur per Tastenkürzel werden in den Einstellungen von Hand eingeschaltet.
 
 Paare mit unterschiedlichen Schriften (kyrillisch und lateinisch) ergeben in der falschen Belegung eindeutigen Unsinn und können deshalb automatisch umschalten. Teilen sich zwei Sprachen eine Schrift oder den größten Teil ihrer Wörter, ist ein Fehler von einem echten Wort kaum zu unterscheiden: Solche Paare funktionieren nur per Tastenkürzel (doppeltes Shift) und schalten nie von selbst um. Den Modus jedes Paares bestimmt sein eigener Auswertungslauf, und ein Paar, das die Qualitätsschwelle verfehlt, wird nur mit Tastenkürzel ausgeliefert.
 

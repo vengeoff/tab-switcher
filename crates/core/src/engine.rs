@@ -1515,13 +1515,13 @@ mod tests {
             }
             last
         };
-        // RU and its copy read `привет` alike: the Auto partner of EN, then the one typed in last.
+        // RU and its copy read `привет` alike: the Auto partner of EN, even after typing in XX
+        // (hotkey only next to EN).
         assert_eq!(typ(&mut e), rep(6, "привет", Some(Ru), true));
         e.on_reset();
         e.on_key(key(Xx, 'д'), Xx, APP);
         e.on_reset();
-        // XX, typed in last, wins; EN-XX is hotkey only.
-        assert_eq!(typ(&mut e), Action::None);
+        assert_eq!(typ(&mut e), rep(6, "привет", Some(Ru), true));
         e.on_reset();
         e.set_settings(settings(false));
         assert_eq!(typ(&mut e), Action::None);

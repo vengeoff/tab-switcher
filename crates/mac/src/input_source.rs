@@ -223,9 +223,8 @@ impl Sources {
                 .copied()
                 .filter(|&l| pick(l).is_some())
                 .collect();
-            let cur_lang = layouts.iter().find(|x| x.0 == cur).map(|x| x.2);
             // No two layouts switch on their own: all of them for the hotkey.
-            found = collect(&auto_languages(cur_lang, &installed).unwrap_or(installed));
+            found = collect(&auto_languages(&installed).unwrap_or(installed));
         }
         if found.len() < 2 {
             return Err(

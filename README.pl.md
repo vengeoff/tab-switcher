@@ -60,7 +60,7 @@ Piszesz w złym układzie i naciskasz spację. Tab Switcher usuwa `ghbdtn`, wpis
 
 ## Języki
 
-Rosyjski, angielski, ukraiński, białoruski, kazachski, niemiecki i polski. Jednocześnie aktywnych może być do czterech, po jednym układzie na język. Warianty układów, np. ABC, US, Russian i Russian PC, są odczytywane z układów zainstalowanych na komputerze. Na macOS domyślnie włączony jest język bieżącego układu i jego automatyczni partnerzy, zwykle angielski i rosyjski; języki obsługiwane tylko skrótem włącza się ręcznie w ustawieniach.
+Rosyjski, angielski, ukraiński, białoruski, kazachski, niemiecki i polski. Jednocześnie aktywnych może być do czterech, po jednym układzie na język. Warianty układów, np. ABC, US, Russian i Russian PC, są odczytywane z układów zainstalowanych na komputerze. Domyślnie włączone są zainstalowane języki, które przełączają się między sobą automatycznie, zaczynając od angielskiego, zwykle angielski i rosyjski; języki obsługiwane tylko skrótem włącza się ręcznie w ustawieniach.
 
 Pary z różnymi pismami (cyrylica i łacinka) dają w złym układzie wyraźne bzdury, dlatego mogą przełączać się automatycznie. Gdy dwa języki mają to samo pismo lub większość wspólnych słów, pomyłkę trudno odróżnić od prawdziwego słowa: takie pary działają tylko skrótem (podwójny Shift) i nigdy nie przełączają się same. Tryb każdej pary wynika z jej własnego przebiegu ewaluacji, a para, która nie spełnia progu jakości, trafia z samym skrótem.
 

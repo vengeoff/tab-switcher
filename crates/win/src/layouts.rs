@@ -128,7 +128,7 @@ impl Layouts {
                 .filter(|&l| pick(l).is_some())
                 .collect();
             // No two layouts switch on their own: all of them for the hotkey.
-            auto_languages(cur.and_then(lang_of), &installed).unwrap_or(installed)
+            auto_languages(&installed).unwrap_or(installed)
         } else {
             settings.languages.clone()
         };
