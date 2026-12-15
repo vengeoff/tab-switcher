@@ -1,4 +1,4 @@
-//! Keyboard input sources (Carbon TIS): the enabled EN and RU layouts, the current one,
+//! Keyboard input sources (Carbon TIS): the enabled layouts of the active languages, the current one,
 //! switching, and the `KeyMap` built from their key layout data.
 
 use core_foundation::array::{CFArray, CFArrayRef};
@@ -8,6 +8,7 @@ use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use std::ffi::c_void;
 use tabswitcher_core::layout::{KeyMap, Lang, Row};
+use tabswitcher_core::settings::{MAX_LANGUAGES, Settings};
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -32,6 +33,7 @@ unsafe extern "C" {
     static kTISPropertyInputSourceID: CFStringRef;
     static kTISPropertyInputSourceType: CFStringRef;
     static kTISPropertyInputSourceLanguages: CFStringRef;
+    static kTISPropertyLocalizedName: CFStringRef;
     static kTISPropertyUnicodeKeyLayoutData: CFStringRef;
     static kTISTypeKeyboardLayout: CFStringRef;
     pub static kTISNotifySelectedKeyboardInputSourceChanged: CFStringRef;
@@ -131,20 +133,40 @@ fn layouts(all: bool) -> Vec<CFType> {
     list.iter().map(|s| s.clone()).collect()
 }
 
+/// Enabled keyboard layouts of a supported language (the first of a layout's languages
+/// decides): (TIS id, localized name, language, source).
+fn enabled() -> Vec<(String, String, Lang, CFType)> {
+    // SAFETY: reading a framework constant.
+    let name_key = unsafe { kTISPropertyLocalizedName };
+    layouts(false)
+        .into_iter()
+        .filter_map(|s| {
+            let lang = languages(&s).first().and_then(|c| Lang::from_code(c))?;
+            let name = prop(&s, name_key)
+                .and_then(|v| v.downcast::<CFString>())
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            Some((id_of(&s), name, lang, s))
+        })
+        .collect()
+}
+
+/// (TIS id, localized name, language) of every enabled layout of a supported language.
+pub fn enabled_layouts() -> Vec<(String, String, Lang)> {
+    enabled()
+        .into_iter()
+        .map(|(id, n, l, _)| (id, n, l))
+        .collect()
+}
+
 impl Sources {
-    /// Per supported language (the first of a layout's languages decides): the current layout,
-    /// else a preferred one (ABC/US for EN), else the first enabled one. Needs two languages.
-    pub fn find() -> Result<Sources, String> {
-        let layouts: Vec<(CFType, String, Option<Lang>)> = layouts(false)
-            .into_iter()
-            .map(|s| {
-                let (id, lang) = (
-                    id_of(&s),
-                    languages(&s).first().and_then(|c| Lang::from_code(c)),
-                );
-                (s, id, lang)
-            })
-            .collect();
+    /// Per language: the layout chosen in `settings.layouts`, else the current layout, else a
+    /// preferred one (ABC/US for EN), else the first enabled one. Languages: `settings.languages`,
+    /// else (auto) every language with a layout, at most `MAX_LANGUAGES`. A chosen layout or
+    /// language that is no longer enabled is a warning, not an error; fewer than two chosen
+    /// languages left falls back to auto. Needs two languages.
+    pub fn find(settings: &Settings) -> Result<(Sources, Vec<String>), String> {
+        let layouts = enabled();
         let cur = current_source().map(|s| id_of(&s)).unwrap_or_default();
         let preferred = |lang| match lang {
             Lang::En => &["com.apple.keylayout.ABC", "com.apple.keylayout.US"][..],
@@ -156,41 +178,56 @@ impl Sources {
             ][..],
             _ => &[][..],
         };
+        let mut warnings = Vec::new();
+        for (l, id) in &settings.layouts {
+            if !layouts.iter().any(|x| x.0 == *id && x.2 == *l) {
+                warnings.push(format!(
+                    "{}: keyboard layout {id} is not enabled, another one is used",
+                    l.code()
+                ));
+            }
+        }
         let pick = |lang: Lang| {
-            let cands: Vec<_> = layouts
-                .iter()
-                .filter(|(_, _, l)| *l == Some(lang))
-                .collect();
-            let best = cands
-                .iter()
-                .find(|(_, id, _)| *id == cur)
-                .or_else(|| {
-                    preferred(lang)
-                        .iter()
-                        .find_map(|p| cands.iter().find(|(_, id, _)| id == p))
-                })
+            let cands: Vec<_> = layouts.iter().filter(|x| x.2 == lang).collect();
+            let has = |id: &str| cands.iter().find(|x| x.0 == id);
+            let best = settings
+                .layouts
+                .get(&lang)
+                .and_then(|id| has(id))
+                .or_else(|| has(&cur))
+                .or_else(|| preferred(lang).iter().find_map(|p| has(p)))
                 .or(cands.first());
-            best.map(|(s, id, _)| Source {
-                src: s.clone(),
-                id: id.clone(),
+            best.map(|x| Source {
+                src: x.3.clone(),
+                id: x.0.clone(),
             })
         };
-        let found: Vec<(Lang, Source)> = Lang::ALL
-            .iter()
-            .filter_map(|&l| Some((l, pick(l)?)))
-            .collect();
-        if found.len() < 2 {
-            let missing: Vec<&str> = Lang::ALL
-                .iter()
-                .filter(|l| !found.iter().any(|f| f.0 == **l))
-                .map(|l| l.code())
-                .collect();
-            return Err(format!(
-                "no keyboard layout enabled for {} (System Settings > Keyboard > Input Sources)",
-                missing.join(", ")
-            ));
+        let collect = |langs: &[Lang]| -> Vec<(Lang, Source)> {
+            let mut v: Vec<_> = langs.iter().filter_map(|&l| Some((l, pick(l)?))).collect();
+            v.truncate(MAX_LANGUAGES);
+            v
+        };
+        let mut found = collect(&settings.languages);
+        for l in &settings.languages {
+            if !found.iter().any(|f| f.0 == *l) {
+                warnings.push(format!("{}: no keyboard layout enabled", l.code()));
+            }
         }
-        Ok(Sources(found))
+        if found.len() < 2 {
+            if !settings.languages.is_empty() {
+                warnings
+                    .push("fewer than two chosen languages have a layout: automatic choice".into());
+            }
+            found = collect(Lang::ALL);
+        }
+        if found.len() < 2 {
+            return Err(
+                "fewer than two supported languages have an enabled keyboard layout \
+                 (System Settings > Keyboard > Input Sources)"
+                    .into(),
+            );
+        }
+        Ok((Sources(found), warnings))
     }
 
     pub fn get(&self, lang: Lang) -> Option<&Source> {
@@ -291,7 +328,7 @@ mod tests {
     #[test]
     #[ignore]
     fn keymap_from_system() {
-        let s = Sources::find().unwrap();
+        let (s, _) = Sources::find(&Settings::default()).unwrap();
         for l in [Lang::En, Lang::Ru] {
             let src = s.get(l).unwrap();
             let rows = src.rows(false).unwrap();

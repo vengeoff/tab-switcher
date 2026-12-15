@@ -221,9 +221,22 @@ impl Service {
         if !on_main_thread() {
             return Err(ServiceError::NotMainThread);
         }
-        let sources = Sources::find().map_err(ServiceError::Layout)?;
-        let keymap = sources.keymap().map_err(ServiceError::Layout)?;
-        let (session, warnings) = Session::load(store_dir, keymap).map_err(ServiceError::Store)?;
+        let (mut found, mut layout_err) = (None, None);
+        let (session, mut warnings) = Session::load_with(store_dir, |s| {
+            let r = Sources::find(s).and_then(|(src, notes)| {
+                let km = src.keymap()?;
+                found = Some((src, notes));
+                Ok(km)
+            });
+            r.map_err(|e| std::io::Error::other(layout_err.insert(e).clone()))
+        })
+        .map_err(|e| {
+            layout_err
+                .take()
+                .map_or(ServiceError::Store(e), ServiceError::Layout)
+        })?;
+        let (sources, notes) = found.expect("set when the key map was built");
+        warnings.extend(notes);
         let s = session.settings();
         let inner = Arc::new(Inner {
             hotkeys: Mutex::new(Hotkeys::from_settings(&s)),
@@ -264,6 +277,11 @@ impl Service {
     /// Skipped-row and first-run notes from loading the store, for the UI.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// TIS id of the layout used for `lang`, if `lang` is active.
+    pub fn layout_id(&self, lang: Lang) -> Option<&str> {
+        self.inner.sources.get(lang).map(|s| s.id.as_str())
     }
 
     /// Stops the tap and the saver, then saves. Idempotent; also run on drop.

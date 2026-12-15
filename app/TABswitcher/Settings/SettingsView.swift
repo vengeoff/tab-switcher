@@ -8,6 +8,7 @@ struct SettingsView: View {
         @Bindable var model = model
         TabView(selection: $model.settingsTab) {
             GeneralView().tabItem { Label("Основные", systemImage: "gearshape") }.tag("general")
+            LanguagesView().tabItem { Label("Языки", systemImage: "globe") }.tag("languages")
             HotkeysView().tabItem { Label("Хоткеи", systemImage: "command") }.tag("hotkeys")
             needsCore(ExceptionsView()).tabItem { Label("Исключения", systemImage: "text.badge.xmark") }.tag("exceptions")
             needsCore(AutoreplaceView()).tabItem { Label("Автозамена", systemImage: "arrow.left.arrow.right") }.tag("autoreplace")

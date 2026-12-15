@@ -65,6 +65,10 @@ impl Store {
                 "settings.toml: more than {MAX_LANGUAGES} languages, the first {MAX_LANGUAGES} kept"
             ));
         }
+        if settings.languages.len() == 1 {
+            settings.languages.clear();
+            warnings.push("settings.toml: one language is not a set, automatic choice used".into());
+        }
         let exceptions = match self.read("exceptions.txt", &mut warnings)? {
             Some(t) => self.checked("exceptions.txt", &t, io::read_words, &mut warnings),
             None => {
@@ -542,7 +546,7 @@ bad,yy,1
     fn more_than_four_languages_are_cut_with_a_warning() {
         let dir = tmp();
         fs::create_dir_all(&dir).unwrap();
-        let five = "languages = [\"en\", \"ru\", \"en\", \"ru\", \"en\"]\n";
+        let five = "languages = [\"en\", \"ru\", \"uk\", \"de\", \"pl\"]\n";
         fs::write(dir.join("settings.toml"), five).unwrap();
         let d = Store::new(dir.clone()).load().unwrap();
         assert_eq!(d.settings.languages.len(), 4);
@@ -552,6 +556,9 @@ bad,yy,1
             "{:?}",
             d.warnings
         );
+        fs::write(dir.join("settings.toml"), "languages = [\"ru\", \"ru\"]\n").unwrap();
+        let d = Store::new(dir.clone()).load().unwrap();
+        assert!(d.settings.languages.is_empty() && d.settings.validate().is_ok());
         fs::remove_dir_all(dir).unwrap();
     }
 }

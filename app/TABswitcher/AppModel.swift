@@ -84,6 +84,17 @@ final class AppModel {
         warnings = core.warnings()
     }
 
+    /// A language or layout change restarts the core: refresh what it reports. Returns the error.
+    func relayout(_ call: () throws -> Void) -> String? {
+        let error = failure(call)
+        running = core.isRunning()
+        if !running { startError = error }
+        layout = core.layout()
+        settings = core.settings()
+        warnings = core.warnings()
+        return error
+    }
+
     func update(_ change: (inout FfiSettings) -> Void) {
         var s = settings
         change(&s)
@@ -135,7 +146,7 @@ func describe(_ error: Error) -> String {
     case .NotRunning: "Tab Switcher не запущен: сначала выдайте разрешения."
     case .NotMainThread: "Внутренняя ошибка: вызов не из главного потока."
     case .MissingLayout(let name):
-        "Нужны английская и русская раскладки (Системные настройки > Клавиатура > Источники ввода). \(name)"
+        "Нужны раскладки хотя бы двух поддерживаемых языков (Системные настройки > Клавиатура > Источники ввода). \(name)"
     case .TapFailed: "Не удалось подключиться к клавиатуре. Проверьте разрешения «Мониторинг ввода» и «Универсальный доступ»."
     case .Io(let message): "Ошибка чтения или записи файла: \(message)"
     case .Invalid(let message): "Неверные данные: \(message)"

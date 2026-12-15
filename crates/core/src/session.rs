@@ -111,14 +111,23 @@ impl Session {
     /// Returns the load notes (skipped rows, quarantined files) for the UI. Fails with
     /// `InvalidInput` when `keymap` has fewer than two layouts.
     pub fn load(store_dir: PathBuf, keymap: KeyMap) -> std::io::Result<(Session, Vec<String>)> {
+        Self::load_with(store_dir, |_| Ok(keymap))
+    }
+
+    /// `load` with the key map built from the loaded settings (active languages, layouts).
+    pub fn load_with(
+        store_dir: PathBuf,
+        keymap: impl FnOnce(&Settings) -> std::io::Result<KeyMap>,
+    ) -> std::io::Result<(Session, Vec<String>)> {
+        let store = Store::new(store_dir);
+        let data = store.load()?;
+        let keymap = keymap(&data.settings)?;
         if keymap.langs().len() < 2 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "fewer than two supported keyboard layouts are enabled",
             ));
         }
-        let store = Store::new(store_dir);
-        let data = store.load()?;
         let user = Arc::new(Mutex::new(UserData::from_data(&data, keymap.langs())));
         let engine = Engine::new(
             keymap.clone(),

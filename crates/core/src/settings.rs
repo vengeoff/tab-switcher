@@ -72,7 +72,13 @@ pub const BUILTIN_STRICT: [&str; 7] = [
 /// a parse error would quarantine the whole file.
 fn known_langs<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Lang>, D::Error> {
     let codes = Vec::<String>::deserialize(d)?;
-    Ok(codes.iter().filter_map(|c| Lang::from_code(c)).collect())
+    let mut v: Vec<Lang> = Vec::new();
+    for l in codes.iter().filter_map(|c| Lang::from_code(c)) {
+        if !v.contains(&l) {
+            v.push(l);
+        }
+    }
+    Ok(v)
 }
 
 fn known_layouts<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<Lang, String>, D::Error> {
@@ -89,6 +95,12 @@ impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         if self.languages.len() > MAX_LANGUAGES {
             return Err(format!("at most {MAX_LANGUAGES} languages can be active"));
+        }
+        if self.languages.len() == 1 {
+            return Err("at least 2 languages must be active".into());
+        }
+        if (1..self.languages.len()).any(|i| self.languages[..i].contains(&self.languages[i])) {
+            return Err("a language is listed twice".into());
         }
         Ok(())
     }
@@ -172,5 +184,19 @@ mod tests {
         assert_eq!(s.profile("com.microsoft.VSCode"), own);
         s.apps.insert("Code.exe".into(), own);
         assert_eq!(s.profile("code.exe"), own);
+    }
+
+    #[test]
+    fn languages_dedupe_and_validate() {
+        let s: Settings = toml::from_str("languages = [\"ru\", \"en\", \"ru\", \"zz\"]").unwrap();
+        assert_eq!(s.languages, [Lang::Ru, Lang::En]);
+        assert!(s.validate().is_ok());
+        for bad in [vec![Lang::Ru], vec![Lang::Ru, Lang::En, Lang::Ru]] {
+            let s = Settings {
+                languages: bad,
+                ..Settings::default()
+            };
+            assert!(s.validate().is_err());
+        }
     }
 }

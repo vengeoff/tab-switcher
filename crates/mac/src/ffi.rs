@@ -5,10 +5,12 @@
 //! stopped: they read and write the store directly, so the UI can show and change settings
 //! before permissions are granted.
 
+use crate::input_source::{Sources, enabled_layouts};
 use crate::permissions;
 use crate::service::{Event, Service, ServiceError, lock};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use tabswitcher_core::detect::{PairMode, pair_mode};
 use tabswitcher_core::io;
 use tabswitcher_core::layout::Lang;
 use tabswitcher_core::session::{self, Session};
@@ -331,6 +333,31 @@ fn install(s: &Service, l: Arc<dyn CoreListener>) {
     }));
 }
 
+fn lang(code: &str) -> Result<Lang, CoreError> {
+    Lang::from_code(code).ok_or_else(|| CoreError::Invalid {
+        message: format!("unknown language {code}"),
+    })
+}
+
+/// An enabled keyboard layout (`Core::installed_layouts`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LayoutInfo {
+    /// TIS input source id.
+    pub id: String,
+    pub name: String,
+    pub lang_code: String,
+    pub active: bool,
+}
+
+/// True when the pair switches on its own, false when only by the hotkey (`PairMode`).
+#[uniffi::export]
+pub fn pair_auto(a: String, b: String) -> bool {
+    match (Lang::from_code(&a), Lang::from_code(&b)) {
+        (Some(a), Some(b)) => pair_mode(a, b) == PairMode::Auto,
+        _ => false,
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Core {
     dir: PathBuf,
@@ -370,6 +397,26 @@ impl Core {
         f: impl FnOnce(&Session) -> Result<(), session::Error>,
     ) -> Result<(), CoreError> {
         self.with_service(|s| Ok(f(s.session())?))
+    }
+
+    /// Settings that pick the layouts: saved, then the service restarts to rebuild its key
+    /// map. While stopped, writes the store directly, like `set_settings`.
+    fn change(&self, f: impl FnOnce(&mut Settings)) -> Result<(), CoreError> {
+        let g = lock(&self.service);
+        if let Some(s) = g.clone() {
+            drop(g);
+            s.update(f)?;
+            drop(s);
+            self.stop()?;
+            return self.start();
+        }
+        let store = Store::new(self.dir.clone());
+        let mut d = store.load()?;
+        f(&mut d.settings);
+        d.settings
+            .validate()
+            .map_err(|message| CoreError::Invalid { message })?;
+        Ok(store.save(&d)?)
     }
 }
 
@@ -429,6 +476,51 @@ impl Core {
     /// Notes about skipped rows, quarantined files or failed writes from the loads so far, for the UI.
     pub fn warnings(&self) -> Vec<String> {
         lock(&self.warnings).clone()
+    }
+
+    /// Enabled keyboard layouts of the supported languages. `active`: used by the running
+    /// service, or (stopped) by the next start. Main thread (TIS).
+    pub fn installed_layouts(&self) -> Vec<LayoutInfo> {
+        let running = lock(&self.service).clone();
+        let next = match running {
+            Some(_) => None,
+            None => {
+                let s = Store::new(self.dir.clone()).load().map(|d| d.settings);
+                Sources::find(&s.unwrap_or_default()).ok().map(|f| f.0)
+            }
+        };
+        enabled_layouts()
+            .into_iter()
+            .map(|(id, name, l)| LayoutInfo {
+                active: match &running {
+                    Some(s) => s.layout_id(l) == Some(id.as_str()),
+                    None => next
+                        .as_ref()
+                        .and_then(|n| n.get(l))
+                        .is_some_and(|s| s.id == id),
+                },
+                id,
+                name,
+                lang_code: l.code().into(),
+            })
+            .collect()
+    }
+
+    /// Active languages (ISO 639-1; empty = automatic). Restarts a running service.
+    pub fn set_languages(&self, codes: Vec<String>) -> Result<(), CoreError> {
+        let langs = codes
+            .iter()
+            .map(|c| lang(c))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.change(|s| s.languages = langs)
+    }
+
+    /// The input source (TIS id) for a language. Restarts a running service.
+    pub fn set_layout(&self, lang_code: String, id: String) -> Result<(), CoreError> {
+        let l = lang(&lang_code)?;
+        self.change(|s| {
+            s.layouts.insert(l, id);
+        })
     }
 
     /// While stopped, read from disk (defaults if that fails; the error goes to `warnings()`).
