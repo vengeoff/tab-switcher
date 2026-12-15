@@ -84,7 +84,7 @@ fn token_ok(glue: usize, to: Lang) -> bool {
 
 /// Retro fix (Task 24): at most this many chars in the word before a switched one.
 const RETRO_MAX: usize = 3;
-const SPACE: Key = (49, false, false);
+const SPACE: Key = (49, false, false, false);
 
 /// `w` becomes `before`, a space and `w`: one word for the replace, undo and convert.
 fn prepend(w: &mut Word, before: &Word) {
@@ -106,14 +106,21 @@ fn ctx(prev: Option<Lang>, strict: bool) -> Ctx {
     Ctx { prev, strict }
 }
 
-/// A key as pressed: (keycode, shift, caps lock).
-type Key = (u16, bool, bool);
+/// A key as pressed: (keycode, shift, caps lock, Option/AltGr).
+type Key = (u16, bool, bool, bool);
 
 /// Char a key types in `lang`; on macOS letters are uppercase with Shift or Caps Lock.
-fn key_char(km: &KeyMap, lang: Lang, (code, shift, caps): Key) -> Option<char> {
-    let c = km.char_for(lang, code, shift)?;
+fn key_char(km: &KeyMap, lang: Lang, (code, shift, caps, opt): Key) -> Option<char> {
+    let at = |s| {
+        if opt {
+            km.alt_char_for(lang, code, s)
+        } else {
+            km.char_for(lang, code, s)
+        }
+    };
+    let c = at(shift)?;
     if caps && !shift && c.is_alphabetic() {
-        km.char_for(lang, code, true)
+        at(true)
     } else {
         Some(c)
     }
@@ -308,7 +315,13 @@ impl Engine {
         }
         self.undo = None;
         self.cycle = false;
-        if k.cmd || k.ctrl || k.opt || RESET_KEYS.contains(&k.keycode) {
+        // Option/AltGr typing a letter of the layout (Polish ą…ż) is typing; else a shortcut.
+        let alt_letter = k.opt
+            && self
+                .keymap
+                .alt_char_for(layout, k.keycode, false)
+                .is_some_and(|c| layout.is_letter(c));
+        if k.cmd || k.ctrl || (k.opt && !alt_letter) || RESET_KEYS.contains(&k.keycode) {
             self.on_reset();
             return Action::None;
         }
@@ -327,7 +340,7 @@ impl Engine {
         if !self.cur.is_empty() && layout != self.cur.lang {
             self.on_reset();
         }
-        let key = (k.keycode, k.shift, k.caps);
+        let key = (k.keycode, k.shift, k.caps, k.opt);
         let (here, letter) = match whitespace(k.keycode) {
             Some(c) => (c, false),
             None => match key_char(&self.keymap, layout, key) {
@@ -635,7 +648,7 @@ impl Engine {
             // The keys that type the fixed case, so a later convert keeps it.
             for (k, c) in w.keys.iter_mut().zip(f.chars()) {
                 if let Some((code, shift)) = self.keymap.key_for(w.lang, c) {
-                    *k = (code, shift, false);
+                    *k = (code, shift, false, false);
                 }
             }
             w.typed.clone_from(&f);
@@ -818,6 +831,37 @@ mod tests {
     fn with_last(mut v: Vec<Action>, a: Action) -> Vec<Action> {
         *v.last_mut().unwrap() = a;
         v
+    }
+
+    #[test]
+    fn option_letters_join_the_word() {
+        let mut e = Engine::new(
+            KeyMap::mac(&[Ru, Pl]),
+            Detector::embedded(&[Ru, Pl]),
+            Settings::default(),
+            Box::new(Stub::default()),
+        );
+        let k = |keycode, opt| KeyInput {
+            keycode,
+            opt,
+            ..KeyInput::default()
+        };
+        // "żaba" on Polish Pro: Option+Z, A, B, A.
+        for key in [k(6, true), k(0, false), k(11, false), k(0, false)] {
+            assert_eq!(e.on_key(key, Pl, APP), Action::None);
+        }
+        assert_eq!(
+            e.on_convert_last(Pl),
+            Action::Replace {
+                delete: 4,
+                insert: "żфиф".into(),
+                switch_to: Some(Ru),
+                repost: false,
+            }
+        );
+        // Option+2 types no letter: a shortcut, the word is gone.
+        e.on_key(k(19, true), Pl, APP);
+        assert_eq!(e.on_convert_last(Pl), Action::None);
     }
 
     #[test]

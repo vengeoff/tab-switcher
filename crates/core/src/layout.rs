@@ -11,6 +11,7 @@ pub enum Lang {
     Be,
     Kk,
     De,
+    Pl,
     /// Test-only copy of Ru (same model, alphabet and script): a third language for multi-candidate tests.
     #[cfg(test)]
     Xx,
@@ -24,7 +25,15 @@ pub enum Script {
 
 impl Lang {
     /// Every shipped language; `ALL[i] as usize == i`, so `Lang as usize` indexes per-language tables.
-    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru, Lang::Uk, Lang::Be, Lang::Kk, Lang::De];
+    pub const ALL: &'static [Lang] = &[
+        Lang::En,
+        Lang::Ru,
+        Lang::Uk,
+        Lang::Be,
+        Lang::Kk,
+        Lang::De,
+        Lang::Pl,
+    ];
 
     /// ISO 639-1.
     pub fn code(self) -> &'static str {
@@ -35,6 +44,7 @@ impl Lang {
             Lang::Be => "be",
             Lang::Kk => "kk",
             Lang::De => "de",
+            Lang::Pl => "pl",
             #[cfg(test)]
             Lang::Xx => "xx",
         }
@@ -46,7 +56,7 @@ impl Lang {
 
     pub fn script(self) -> Script {
         match self {
-            Lang::En | Lang::De => Script::Latin,
+            Lang::En | Lang::De | Lang::Pl => Script::Latin,
             Lang::Ru | Lang::Uk | Lang::Be | Lang::Kk => Script::Cyrillic,
             #[cfg(test)]
             Lang::Xx => Script::Cyrillic,
@@ -65,6 +75,10 @@ impl Lang {
             Lang::Be => (ru() && !matches!(c, 'и' | 'щ' | 'ъ')) || matches!(c, 'і' | 'ў'),
             Lang::Kk => ru() || matches!(c, 'ә' | 'ғ' | 'қ' | 'ң' | 'ө' | 'ұ' | 'ү' | 'һ' | 'і'),
             Lang::De => c.is_ascii_lowercase() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß'),
+            Lang::Pl => {
+                c.is_ascii_lowercase()
+                    || matches!(c, 'ą' | 'ć' | 'ę' | 'ł' | 'ń' | 'ó' | 'ś' | 'ź' | 'ż')
+            }
             #[cfg(test)]
             Lang::Xx => Lang::Ru.is_letter(c),
         }
@@ -116,6 +130,8 @@ pub type Row = (u16, char, char);
 pub struct KeyMap {
     langs: Vec<Lang>,
     tables: Vec<Table>,
+    /// Option/AltGr level per language (`set_alt`); empty unless set.
+    alt: Vec<Table>,
 }
 
 impl KeyMap {
@@ -134,6 +150,7 @@ impl KeyMap {
         KeyMap {
             langs,
             tables: tables.iter().map(|t| Table::new(t.1)).collect(),
+            alt: tables.iter().map(|_| Table::new(&[])).collect(),
         }
     }
 
@@ -142,9 +159,24 @@ impl KeyMap {
         &self.langs
     }
 
+    fn ix(&self, lang: Lang) -> Option<usize> {
+        self.langs.iter().position(|&l| l == lang)
+    }
+
     fn table(&self, lang: Lang) -> Option<&Table> {
-        let i = self.langs.iter().position(|&l| l == lang)?;
-        Some(&self.tables[i])
+        Some(&self.tables[self.ix(lang)?])
+    }
+
+    /// Sets the Option/AltGr level of `lang` (rows as in `new`). Only typing reads it:
+    /// `key_for`, `convert` and `near` do not.
+    pub fn set_alt(&mut self, lang: Lang, rows: &[Row]) {
+        if let Some(i) = self.ix(lang) {
+            self.alt[i] = Table::new(rows);
+        }
+    }
+
+    pub fn alt_char_for(&self, lang: Lang, keycode: u16, shift: bool) -> Option<char> {
+        self.alt[self.ix(lang)?].by_key.get(keycode as usize)?[shift as usize]
     }
 
     pub fn char_for(&self, lang: Lang, keycode: u16, shift: bool) -> Option<char> {
@@ -187,7 +219,7 @@ impl KeyMap {
     }
 
     /// Fixtures matching the macOS layouts of `langs`: ABC, Russian, Ukrainian-PC, Byelorussian,
-    /// Kazakh, German.
+    /// Kazakh, German, Polish Pro.
     pub fn mac(langs: &[Lang]) -> KeyMap {
         let rows = |l| match l {
             Lang::En => US,
@@ -196,11 +228,14 @@ impl KeyMap {
             Lang::Be => BE_MAC,
             Lang::Kk => KK_MAC,
             Lang::De => DE_MAC,
+            Lang::Pl => PL_MAC,
             #[cfg(test)]
             Lang::Xx => RU_MAC,
         };
         let t: Vec<(Lang, &[Row])> = langs.iter().map(|&l| (l, rows(l))).collect();
-        KeyMap::new(&t)
+        let mut km = KeyMap::new(&t);
+        km.set_alt(Lang::Pl, PL_MAC_ALT);
+        km
     }
 
     /// EN plus two copies of RU: `Xx` has `є` where RU has `ё` (multi-candidate tests).
@@ -607,6 +642,72 @@ const DE_MAC: &[Row] = &[
     (50, '<', '>'),
 ];
 
+// com.apple.keylayout.PolishPro: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type, `examples/dump_layouts.rs`).
+const PL_MAC: &[Row] = &[
+    (0, 'a', 'A'),
+    (1, 's', 'S'),
+    (2, 'd', 'D'),
+    (3, 'f', 'F'),
+    (4, 'h', 'H'),
+    (5, 'g', 'G'),
+    (6, 'z', 'Z'),
+    (7, 'x', 'X'),
+    (8, 'c', 'C'),
+    (9, 'v', 'V'),
+    (10, '§', '£'),
+    (11, 'b', 'B'),
+    (12, 'q', 'Q'),
+    (13, 'w', 'W'),
+    (14, 'e', 'E'),
+    (15, 'r', 'R'),
+    (16, 'y', 'Y'),
+    (17, 't', 'T'),
+    (18, '1', '!'),
+    (19, '2', '@'),
+    (20, '3', '#'),
+    (21, '4', '$'),
+    (22, '6', '^'),
+    (23, '5', '%'),
+    (24, '=', '+'),
+    (25, '9', '('),
+    (26, '7', '&'),
+    (27, '-', '_'),
+    (28, '8', '*'),
+    (29, '0', ')'),
+    (30, ']', '}'),
+    (31, 'o', 'O'),
+    (32, 'u', 'U'),
+    (33, '[', '{'),
+    (34, 'i', 'I'),
+    (35, 'p', 'P'),
+    (37, 'l', 'L'),
+    (38, 'j', 'J'),
+    (39, '\'', '"'),
+    (40, 'k', 'K'),
+    (41, ';', ':'),
+    (42, '\\', '|'),
+    (43, ',', '<'),
+    (44, '/', '?'),
+    (45, 'n', 'N'),
+    (46, 'm', 'M'),
+    (47, '.', '>'),
+    (50, '`', '~'),
+];
+
+// Its Option level, the rows typing a Polish letter unshifted.
+const PL_MAC_ALT: &[Row] = &[
+    (0, 'ą', 'Ą'),
+    (1, 'ś', 'Ś'),
+    (3, 'ń', 'ž'),
+    (6, 'ż', 'Ż'),
+    (7, 'ź', 'Ź'),
+    (8, 'ć', 'Ć'),
+    (14, 'ę', 'Ę'),
+    (31, 'ó', 'Ó'),
+    (37, 'ł', 'Ł'),
+    (45, 'ń', 'Ń'),
+];
+
 // TODO(Task 40): Windows equivalents (Ukrainian Enhanced, Belarusian, Kazakh, German, Polish Programmers).
 
 #[cfg(test)]
@@ -695,7 +796,8 @@ mod tests {
                 .filter_map(char::from_u32)
                 .filter(|&c| l.is_letter(c))
             {
-                assert!(km.key_for(l, c).is_some(), "{l:?} {c}");
+                let alt = (0..=50).any(|k| km.alt_char_for(l, k, false) == Some(c));
+                assert!(km.key_for(l, c).is_some() || alt, "{l:?} {c}");
             }
         }
         let km = KeyMap::mac(&[Lang::En, Lang::Uk, Lang::Be, Lang::Kk, Lang::De]);
@@ -705,6 +807,17 @@ mod tests {
         assert_eq!(c("c2ktv", Lang::Kk), "сәлем");
         assert_eq!(c("[ber", Lang::De), "über");
         assert_eq!(c("Zes", Lang::De), "Yes");
+    }
+
+    #[test]
+    fn alt_level() {
+        let km = KeyMap::mac(&[Lang::Ru, Lang::Pl]);
+        assert_eq!(km.alt_char_for(Lang::Pl, 6, false), Some('ż'));
+        assert_eq!(km.alt_char_for(Lang::Pl, 37, true), Some('Ł'));
+        assert_eq!(km.char_for(Lang::Pl, 6, false), Some('z'));
+        assert_eq!(km.alt_char_for(Lang::Ru, 6, false), None);
+        // shortcut: alt-only chars pass a convert unchanged (key_for reads the base level only).
+        assert_eq!(km.convert("żaba", Lang::Pl, Lang::Ru), "żфиф");
     }
 
     #[test]

@@ -7,7 +7,7 @@ fn main() {
     let ids = if args.is_empty() {
         [
             "Ukrainian-PC",
-            "Belarusian",
+            "Byelorussian",
             "Kazakh",
             "German",
             "PolishPro",
@@ -26,14 +26,17 @@ fn main() {
             eprintln!("{id}: not installed");
             continue;
         };
-        println!("// {id}: dumped via UCKeyTranslate (ISO keyboard type).");
-        match src.rows() {
-            Ok(rows) => {
-                for (k, lo, hi) in rows {
-                    println!("    ({k}, {}, {}),", esc(lo), esc(hi));
+        for opt in [false, true] {
+            let level = if opt { " Option level" } else { "" };
+            println!("// {id}{level}: dumped via UCKeyTranslate (ISO keyboard type).");
+            match src.rows(opt) {
+                Ok(rows) => {
+                    for (k, lo, hi) in rows {
+                        println!("    ({k}, {}, {}),", esc(lo), esc(hi));
+                    }
                 }
+                Err(e) => eprintln!("{e}"),
             }
-            Err(e) => eprintln!("{e}"),
         }
     }
 }

@@ -52,6 +52,8 @@ pub fn main_async(ctx: *mut c_void, f: extern "C" fn(*mut c_void)) {
 const UC_KEY_ACTION_DOWN: u16 = 0;
 /// `shiftKey >> 8`, the modifier format UCKeyTranslate takes.
 const UC_SHIFT: u32 = 0x0200 >> 8;
+/// `optionKey >> 8`.
+const UC_OPT: u32 = 0x0800 >> 8;
 const UC_NO_DEAD_KEYS: u32 = 1 << 0;
 /// Return, Tab, Space: the engine handles them without the key map.
 const SKIP: [u16; 3] = [36, 48, 49];
@@ -148,6 +150,10 @@ impl Sources {
             Lang::En => &["com.apple.keylayout.ABC", "com.apple.keylayout.US"][..],
             Lang::Ru => &["com.apple.keylayout.Russian"][..],
             Lang::De => &["com.apple.keylayout.German"][..],
+            Lang::Pl => &[
+                "com.apple.keylayout.PolishPro",
+                "com.apple.keylayout.Polish",
+            ][..],
             _ => &[][..],
         };
         let pick = |lang: Lang| {
@@ -201,10 +207,15 @@ impl Sources {
         let rows = self
             .0
             .iter()
-            .map(|(l, s)| Ok((*l, s.rows()?)))
+            .map(|(l, s)| Ok((*l, s.rows(false)?)))
             .collect::<Result<Vec<_>, String>>()?;
         let tables: Vec<(Lang, &[Row])> = rows.iter().map(|(l, r)| (*l, r.as_slice())).collect();
-        Ok(KeyMap::new(&tables))
+        let mut km = KeyMap::new(&tables);
+        for (l, s) in &self.0 {
+            // A layout without an Option level just has none.
+            km.set_alt(*l, &s.rows(true).unwrap_or_default());
+        }
+        Ok(km)
     }
 }
 
@@ -226,8 +237,9 @@ impl Source {
         unsafe { TISSelectInputSource(self.src.as_CFTypeRef()) };
     }
 
-    /// (keycode, unshifted, shifted) for keycodes 0..=50, dead keys ignored.
-    pub fn rows(&self) -> Result<Vec<(u16, char, char)>, String> {
+    /// (keycode, unshifted, shifted) for keycodes 0..=50, dead keys ignored; with `opt` the
+    /// Option level (Polish Pro letters).
+    pub fn rows(&self, opt: bool) -> Result<Vec<(u16, char, char)>, String> {
         // SAFETY: reading a framework constant.
         let key = unsafe { kTISPropertyUnicodeKeyLayoutData };
         let data =
@@ -259,9 +271,10 @@ impl Source {
                 _ => None,
             }
         };
+        let base = if opt { UC_OPT } else { 0 };
         let rows: Vec<_> = (0..=50)
             .filter(|k| !SKIP.contains(k))
-            .filter_map(|k| Some((k, tr(k, 0)?, tr(k, UC_SHIFT)?)))
+            .filter_map(|k| Some((k, tr(k, base)?, tr(k, base | UC_SHIFT)?)))
             .collect();
         if rows.is_empty() {
             return Err(format!("{}: key layout maps no keys", self.id));
@@ -281,7 +294,7 @@ mod tests {
         let s = Sources::find().unwrap();
         for l in [Lang::En, Lang::Ru] {
             let src = s.get(l).unwrap();
-            let rows = src.rows().unwrap();
+            let rows = src.rows(false).unwrap();
             let line: Vec<String> = rows.iter().map(|(k, a, b)| format!("{k}={a}{b}")).collect();
             println!("{}: {}", src.id, line.join(" "));
         }
