@@ -3,7 +3,7 @@
 
 use crate::keycodes;
 use tabswitcher_core::layout::{KeyMap, Lang, Row};
-use tabswitcher_core::settings::Settings;
+use tabswitcher_core::settings::{Settings, auto_languages};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, GetKeyboardLayoutList, HKL, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
@@ -99,16 +99,13 @@ pub fn rows(hkl: HKL) -> Vec<Row> {
 }
 
 impl Layouts {
-    /// Per language of `settings.languages` (empty: every supported one): the layout chosen in
-    /// `settings.layouts`, else the current one, else US for EN, else the first installed.
+    /// Per language of `settings.languages` (empty: `auto_languages` of the installed ones): the
+    /// layout chosen in `settings.layouts`, else the current one, else US for EN, else the first
+    /// installed.
     /// Needs two languages.
     pub fn find(settings: &Settings) -> Result<Layouts, String> {
         let all = installed();
         let cur = focus_layout();
-        let langs = match settings.languages.as_slice() {
-            [] => Lang::ALL,
-            l => l,
-        };
         let pick = |lang: Lang| {
             let cands: Vec<HKL> = all
                 .iter()
@@ -123,6 +120,17 @@ impl Layouts {
                 .or_else(|| cands.iter().find(|&&h| id(h) == US))
                 .or(cands.first())
                 .copied()
+        };
+        let langs = if settings.languages.is_empty() {
+            let installed: Vec<Lang> = Lang::ALL
+                .iter()
+                .copied()
+                .filter(|&l| pick(l).is_some())
+                .collect();
+            // No two layouts switch on their own: all of them for the hotkey.
+            auto_languages(cur.and_then(lang_of), &installed).unwrap_or(installed)
+        } else {
+            settings.languages.clone()
         };
         let found: Vec<(Lang, HKL)> = langs.iter().filter_map(|&l| Some((l, pick(l)?))).collect();
         if found.len() < 2 {

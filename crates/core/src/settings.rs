@@ -1,9 +1,32 @@
+use crate::detect::{PairMode, pair_mode};
 use crate::layout::Lang;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
 /// Each extra candidate language adds false switches and `decide` cost.
 pub const MAX_LANGUAGES: usize = 4;
+
+/// Languages chosen automatically: from the current layout's language (else each installed one
+/// in turn), every installed language that is an Auto pair with all chosen so far. A
+/// `ManualOnly` partner (UK next to RU) would cut recall of the pairs around it: it is only
+/// added by hand. None if no two installed languages are an Auto pair.
+pub fn auto_languages(cur: Option<Lang>, installed: &[Lang]) -> Option<Vec<Lang>> {
+    cur.iter()
+        .chain(installed)
+        .map(|&start| {
+            let mut set = vec![start];
+            for &l in installed {
+                if set.len() < MAX_LANGUAGES
+                    && set.iter().all(|&m| pair_mode(l, m) == PairMode::Auto)
+                {
+                    set.push(l);
+                }
+            }
+            set.sort();
+            set
+        })
+        .find(|s| s.len() >= 2)
+}
 
 /// `settings.toml`. v1 files load through `#[serde(default)]`; `Store::load` raises `version`
 /// to `Settings::VERSION`. Unknown keys are ignored, so an older build reads a newer file and
@@ -166,6 +189,21 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_languages_take_auto_pairs_from_the_current_layout() {
+        use Lang::*;
+        let all = [En, Ru, Uk, Be, Kk, De, Pl];
+        assert_eq!(auto_languages(Some(En), &all), Some(vec![En, Ru]));
+        assert_eq!(auto_languages(None, &all), Some(vec![En, Ru]));
+        assert_eq!(auto_languages(Some(Uk), &[En, Ru, Uk]), Some(vec![En, Uk]));
+        assert_eq!(
+            auto_languages(Some(De), &[En, Ru, De, Pl]),
+            Some(vec![Ru, De])
+        );
+        assert_eq!(auto_languages(Some(Kk), &[En, Ru, Kk]), Some(vec![En, Ru]));
+        assert_eq!(auto_languages(Some(En), &[En, Kk]), None);
+    }
 
     #[test]
     fn profile_user_then_builtin_then_default() {
