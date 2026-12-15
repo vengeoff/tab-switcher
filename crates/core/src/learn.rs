@@ -39,6 +39,8 @@ pub struct UserData {
     learning: bool,
     dirty: bool,
     dict: Detector,
+    /// Size of the active set, for the app prior.
+    n_active: u64,
 }
 
 /// Privacy filter for anything persisted: bounded length, letters of `lang` only.
@@ -175,7 +177,8 @@ pub fn parse_import(kind: io::Kind, text: &str) -> (Parsed, io::Report) {
 
 impl UserData {
     /// Loaded rows go through the same rules as live ones; non-conforming rows are skipped.
-    pub fn from_data(d: &Data) -> UserData {
+    /// `langs`: the active set; only their models are loaded.
+    pub fn from_data(d: &Data, langs: &[Lang]) -> UserData {
         let mut u = UserData {
             exceptions: d
                 .exceptions
@@ -196,7 +199,8 @@ impl UserData {
                 .collect(),
             learning: d.settings.learning,
             dirty: false,
-            dict: Detector::embedded(Lang::ALL),
+            dict: Detector::embedded(langs),
+            n_active: langs.len() as u64,
         };
         for (a, l, c) in &d.app_prior {
             u.app_prior
@@ -451,9 +455,9 @@ impl Evidence for UserData {
 
     /// (c_lang + 1) / (total + n_active), Laplace smoothing over the active languages.
     fn app_prior(&self, app: &str, lang: Lang) -> f32 {
-        // shortcut: every shipped language counts as active; pass KeyMap::langs().len() once
-        // Lang::ALL holds more languages than a user enables.
-        let n_active = Lang::ALL.len() as u64;
+        // shortcut: with no data the prior is 1/n, so 3-4 active languages raise the margin a
+        // little (APP_BIAS * (0.5 - 1/n)); a pairwise prior needs the typed language in Evidence.
+        let n_active = self.n_active;
         let v = self.app_prior.get(app);
         let c = v.map_or(0, |v| v[ix(lang)] as u64);
         let total: u64 = v.map_or(0, |v| v.iter().map(|&c| c as u64).sum());

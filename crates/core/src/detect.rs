@@ -1,10 +1,16 @@
 use crate::layout::{KeyMap, Lang, Script};
 use fst::{Automaton, IntoStreamer, Streamer};
 
-static EN_DICT: &[u8] = include_bytes!("../../../assets/models/en.dict.fst");
-static EN_TRI: &[u8] = include_bytes!("../../../assets/models/en.tri.fst");
-static RU_DICT: &[u8] = include_bytes!("../../../assets/models/ru.dict.fst");
-static RU_TRI: &[u8] = include_bytes!("../../../assets/models/ru.tri.fst");
+/// (dict, trigrams) of a language, embedded. Only the pages of a loaded model are ever read:
+/// the rest of the binary's model bytes never become resident.
+macro_rules! model {
+    ($c:literal) => {
+        (
+            &include_bytes!(concat!("../../../assets/models/", $c, ".dict.fst"))[..],
+            &include_bytes!(concat!("../../../assets/models/", $c, ".tri.fst"))[..],
+        )
+    };
+}
 
 /// Dictionary word score: DICT_BASE + DICT_W * log10(count).
 const DICT_BASE: f32 = -0.5;
@@ -81,10 +87,13 @@ pub struct LangModel {
 impl LangModel {
     fn new(lang: Lang) -> LangModel {
         let (dict, tri) = match lang {
-            Lang::En => (EN_DICT, EN_TRI),
-            Lang::Ru => (RU_DICT, RU_TRI),
+            Lang::En => model!("en"),
+            Lang::Ru => model!("ru"),
+            Lang::Uk => model!("uk"),
+            Lang::Be => model!("be"),
+            Lang::Kk => model!("kk"),
             #[cfg(test)]
-            Lang::Xx => (RU_DICT, RU_TRI),
+            Lang::Xx => model!("ru"),
         };
         let dict = fst::Map::new(dict).expect("embedded dict");
         let tri = fst::Map::new(tri).expect("embedded trigrams");
@@ -203,13 +212,17 @@ fn ctx_prior(ctx: Ctx, other_lang: Lang) -> f32 {
     }
 }
 
-/// Lowercase, strip outer non-letters; false when a non-letter other than `-` (and `'` for EN) is left inside.
+/// Lowercase, strip outer non-letters; false when a non-letter other than `-` (and `'` where
+/// `Lang::apostrophe`) is left inside. Typographic apostrophes (`ʼ` on the Ukrainian key, `’`) read as `'`.
 pub(crate) fn clean(word: &str, lang: Lang) -> (String, bool) {
-    let lower = word.to_lowercase();
+    let mut lower = word.to_lowercase();
+    if lower.contains(['ʼ', '’']) {
+        lower = lower.replace(['ʼ', '’'], "'");
+    }
     let w = lower.trim_matches(|c| !lang.is_letter(c));
     let ok = w
         .chars()
-        .all(|c| lang.is_letter(c) || c == '-' || (c == '\'' && lang == Lang::En));
+        .all(|c| lang.is_letter(c) || c == '-' || (c == '\'' && lang.apostrophe()));
     (w.to_string(), ok)
 }
 
@@ -242,6 +255,10 @@ fn impossible(w: &str, lang: Lang) -> bool {
     }
     match lang {
         Lang::Ru => w.starts_with(['ъ', 'ь', 'ы']),
+        // From `build-models impossible <code>`: starts of at most ~2e-4 of the corpus tokens.
+        Lang::Uk => w.starts_with('ь'),
+        Lang::Be => w.starts_with(['ь', 'ы']),
+        Lang::Kk => w.starts_with(['ё', 'ъ', 'ь', 'ң']),
         #[cfg(test)]
         Lang::Xx => impossible(w, Lang::Ru),
         Lang::En => w.chars().count() >= 5 && !w.contains(['a', 'e', 'i', 'o', 'u', 'y']),

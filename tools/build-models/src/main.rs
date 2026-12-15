@@ -283,8 +283,57 @@ fn count_wiki(code: &str, dump: &str, out: &str) {
     println!("{code}: {} distinct words", v.len());
 }
 
+/// Candidates for `impossible` in crates/core/src/detect.rs: letters that start, and letter
+/// pairs inside, at most `RARE` of the model's word tokens (subtitle junk makes "never" useless:
+/// every letter starts some top-200k word). Picked by hand, checked by eval.
+fn impossible(code: &str, model: &str) {
+    use fst::Streamer;
+    const RARE: f64 = 1e-6;
+    let lang = Lang::from_code(code).expect("unknown code");
+    let map = fst::Map::new(fs::read(model).unwrap()).unwrap();
+    let alpha: Vec<char> = (0..0x500u32)
+        .filter_map(char::from_u32)
+        .filter(|&c| lang.is_letter(c))
+        .collect();
+    let (mut first, mut pairs) = (HashMap::new(), HashMap::new());
+    let mut total = 0.0;
+    let mut s = map.stream();
+    while let Some((w, n)) = s.next() {
+        let w: Vec<char> = String::from_utf8_lossy(w).chars().collect();
+        let Some(&c) = w.first().filter(|c| lang.is_letter(**c)) else {
+            continue;
+        };
+        total += n as f64;
+        *first.entry(c).or_insert(0.0) += n as f64;
+        for p in w.windows(2) {
+            *pairs.entry((p[0], p[1])).or_insert(0.0) += n as f64;
+        }
+    }
+    let rare = |n: Option<&f64>| n.copied().unwrap_or(0.0) / total <= RARE;
+    let mut starts: Vec<(f64, char)> = alpha
+        .iter()
+        .map(|c| (first.get(c).copied().unwrap_or(0.0) / total, *c))
+        .collect();
+    starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (share, c) in &starts[..6.min(starts.len())] {
+        println!("{code}: {share:.1e} of words start with {c}");
+    }
+    for &a in &alpha {
+        let after: String = alpha
+            .iter()
+            .filter(|&&b| rare(pairs.get(&(a, b))))
+            .collect();
+        println!("{code}: {a} then: {after}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if let [_, cmd, code, model] = &args[..]
+        && cmd == "impossible"
+    {
+        return impossible(code, model);
+    }
     if let [_, cmd, corpus, assets, out] = &args[..]
         && cmd == "gen-eval"
     {
@@ -305,6 +354,7 @@ fn main() {
         eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv>");
         eprintln!("       build-models gen-sentences <tatoeba-dir> <out-dir>");
         eprintln!("       build-models count-wiki <code> <dump.xml.bz2> <out.txt>");
+        eprintln!("       build-models impossible <code> <model.dict.fst>");
         std::process::exit(2);
     };
     fs::create_dir_all(out).unwrap();

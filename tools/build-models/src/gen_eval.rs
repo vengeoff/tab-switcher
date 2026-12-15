@@ -214,11 +214,8 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
         let p = Path::new(assets).join(format!("models/{}.dict.fst", l.code()));
         fst::Map::new(fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).unwrap()
     };
-    let (en_dict, ru_dict) = (dict(Lang::En), dict(Lang::Ru));
-    let count = |l: Lang, w: &str| match l {
-        Lang::En => en_dict.get(w),
-        Lang::Ru => ru_dict.get(w),
-    };
+    let dicts = [dict(Lang::En), dict(Lang::Ru)];
+    let count = |l: Lang, w: &str| dicts[l as usize].get(w);
     let in_dict = |l: Lang, w: &str| count(l, w).is_some();
     // Wrong-layout `typed` of a word seen `intended` times.
     let label = |l: Lang, typed: &str, intended: u64| match count(l, typed) {

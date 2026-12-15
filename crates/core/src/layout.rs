@@ -7,6 +7,9 @@ use std::collections::HashMap;
 pub enum Lang {
     En,
     Ru,
+    Uk,
+    Be,
+    Kk,
     /// Test-only copy of Ru (same model, alphabet and script): a third language for multi-candidate tests.
     #[cfg(test)]
     Xx,
@@ -20,13 +23,16 @@ pub enum Script {
 
 impl Lang {
     /// Every shipped language; `ALL[i] as usize == i`, so `Lang as usize` indexes per-language tables.
-    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru];
+    pub const ALL: &'static [Lang] = &[Lang::En, Lang::Ru, Lang::Uk, Lang::Be, Lang::Kk];
 
     /// ISO 639-1.
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
             Lang::Ru => "ru",
+            Lang::Uk => "uk",
+            Lang::Be => "be",
+            Lang::Kk => "kk",
             #[cfg(test)]
             Lang::Xx => "xx",
         }
@@ -39,7 +45,7 @@ impl Lang {
     pub fn script(self) -> Script {
         match self {
             Lang::En => Script::Latin,
-            Lang::Ru => Script::Cyrillic,
+            Lang::Ru | Lang::Uk | Lang::Be | Lang::Kk => Script::Cyrillic,
             #[cfg(test)]
             Lang::Xx => Script::Cyrillic,
         }
@@ -47,12 +53,23 @@ impl Lang {
 
     /// Lowercase letters of the alphabet. The single source of truth for alphabet checks.
     pub fn is_letter(self, c: char) -> bool {
+        let ru = || ('а'..='я').contains(&c) || c == 'ё';
         match self {
             Lang::En => c.is_ascii_lowercase(),
-            Lang::Ru => ('а'..='я').contains(&c) || c == 'ё',
+            Lang::Ru => ru(),
+            Lang::Uk => {
+                (ru() && !matches!(c, 'ё' | 'ъ' | 'ы' | 'э')) || matches!(c, 'є' | 'і' | 'ї' | 'ґ')
+            }
+            Lang::Be => (ru() && !matches!(c, 'и' | 'щ' | 'ъ')) || matches!(c, 'і' | 'ў'),
+            Lang::Kk => ru() || matches!(c, 'ә' | 'ғ' | 'қ' | 'ң' | 'ө' | 'ұ' | 'ү' | 'һ' | 'і'),
             #[cfg(test)]
             Lang::Xx => Lang::Ru.is_letter(c),
         }
+    }
+
+    /// The apostrophe (`'`) is part of words inside them: `don't`, `п'ять`, `з'ява`.
+    pub fn apostrophe(self) -> bool {
+        matches!(self, Lang::En | Lang::Uk | Lang::Be)
     }
 }
 
@@ -164,6 +181,22 @@ impl KeyMap {
     /// Fixtures matching macOS ABC + RussianWin.
     pub fn us_russian_pc() -> KeyMap {
         KeyMap::new(&[(Lang::En, US), (Lang::Ru, RU_PC)])
+    }
+
+    /// Fixtures matching the macOS layouts of `langs`: ABC, Russian, Ukrainian-PC, Byelorussian,
+    /// Kazakh.
+    pub fn mac(langs: &[Lang]) -> KeyMap {
+        let rows = |l| match l {
+            Lang::En => US,
+            Lang::Ru => RU_MAC,
+            Lang::Uk => UK_MAC,
+            Lang::Be => BE_MAC,
+            Lang::Kk => KK_MAC,
+            #[cfg(test)]
+            Lang::Xx => RU_MAC,
+        };
+        let t: Vec<(Lang, &[Row])> = langs.iter().map(|&l| (l, rows(l))).collect();
+        KeyMap::new(&t)
     }
 
     /// EN plus two copies of RU: `Xx` has `є` where RU has `ё` (multi-candidate tests).
@@ -362,6 +395,163 @@ const RU_PC: &[(u16, char, char)] = &[
     (50, ']', '['),
 ];
 
+// com.apple.keylayout.Ukrainian-PC: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type, `examples/dump_layouts.rs`).
+const UK_MAC: &[Row] = &[
+    (0, 'ф', 'Ф'),
+    (1, 'і', 'І'),
+    (2, 'в', 'В'),
+    (3, 'а', 'А'),
+    (4, 'р', 'Р'),
+    (5, 'п', 'П'),
+    (6, 'я', 'Я'),
+    (7, 'ч', 'Ч'),
+    (8, 'с', 'С'),
+    (9, 'м', 'М'),
+    (10, '\\', '/'),
+    (11, 'и', 'И'),
+    (12, 'й', 'Й'),
+    (13, 'ц', 'Ц'),
+    (14, 'у', 'У'),
+    (15, 'к', 'К'),
+    (16, 'н', 'Н'),
+    (17, 'е', 'Е'),
+    (18, '1', '!'),
+    (19, '2', '"'),
+    (20, '3', '№'),
+    (21, '4', ';'),
+    (22, '6', ':'),
+    (23, '5', '%'),
+    (24, '=', '+'),
+    (25, '9', '('),
+    (26, '7', '?'),
+    (27, '-', '_'),
+    (28, '8', '*'),
+    (29, '0', ')'),
+    (30, 'ї', 'Ї'),
+    (31, 'щ', 'Щ'),
+    (32, 'г', 'Г'),
+    (33, 'х', 'Х'),
+    (34, 'ш', 'Ш'),
+    (35, 'з', 'З'),
+    (37, 'д', 'Д'),
+    (38, 'о', 'О'),
+    (39, 'є', 'Є'),
+    (40, 'л', 'Л'),
+    (41, 'ж', 'Ж'),
+    (42, 'ʼ', '₴'),
+    (43, 'б', 'Б'),
+    (44, '.', ','),
+    (45, 'т', 'Т'),
+    (46, 'ь', 'Ь'),
+    (47, 'ю', 'Ю'),
+    (50, 'ґ', 'Ґ'),
+];
+
+// com.apple.keylayout.Byelorussian: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type, `examples/dump_layouts.rs`).
+const BE_MAC: &[Row] = &[
+    (0, 'ф', 'Ф'),
+    (1, 'ы', 'Ы'),
+    (2, 'в', 'В'),
+    (3, 'а', 'А'),
+    (4, 'р', 'Р'),
+    (5, 'п', 'П'),
+    (6, 'я', 'Я'),
+    (7, 'ч', 'Ч'),
+    (8, 'с', 'С'),
+    (9, 'м', 'М'),
+    (10, '’', '+'),
+    (11, 'і', 'І'),
+    (12, 'й', 'Й'),
+    (13, 'ц', 'Ц'),
+    (14, 'у', 'У'),
+    (15, 'к', 'К'),
+    (16, 'н', 'Н'),
+    (17, 'е', 'Е'),
+    (18, '1', '!'),
+    (19, '2', '"'),
+    (20, '3', '№'),
+    (21, '4', '%'),
+    (22, '6', ','),
+    (23, '5', ':'),
+    (24, '=', '+'),
+    (25, '9', '('),
+    (26, '7', '.'),
+    (27, '-', '_'),
+    (28, '8', ';'),
+    (29, '0', ')'),
+    (30, '\'', '\''),
+    (31, 'ў', 'Ў'),
+    (32, 'г', 'Г'),
+    (33, 'х', 'Х'),
+    (34, 'ш', 'Ш'),
+    (35, 'з', 'З'),
+    (37, 'д', 'Д'),
+    (38, 'о', 'О'),
+    (39, 'э', 'Э'),
+    (40, 'л', 'Л'),
+    (41, 'ж', 'Ж'),
+    (42, 'ё', 'Ё'),
+    (43, 'б', 'Б'),
+    (44, '/', '?'),
+    (45, 'т', 'Т'),
+    (46, 'ь', 'Ь'),
+    (47, 'ю', 'Ю'),
+    (50, '“', '„'),
+];
+
+// com.apple.keylayout.Kazakh: dumped via UCKeyTranslate on macOS 26 (ISO keyboard type, `examples/dump_layouts.rs`).
+const KK_MAC: &[Row] = &[
+    (0, 'ф', 'Ф'),
+    (1, 'ы', 'Ы'),
+    (2, 'в', 'В'),
+    (3, 'а', 'А'),
+    (4, 'р', 'Р'),
+    (5, 'п', 'П'),
+    (6, 'я', 'Я'),
+    (7, 'ч', 'Ч'),
+    (8, 'с', 'С'),
+    (9, 'м', 'М'),
+    (10, '(', ')'),
+    (11, 'и', 'И'),
+    (12, 'й', 'Й'),
+    (13, 'ц', 'Ц'),
+    (14, 'у', 'У'),
+    (15, 'к', 'К'),
+    (16, 'н', 'Н'),
+    (17, 'е', 'Е'),
+    (18, '"', '!'),
+    (19, 'ә', 'Ә'),
+    (20, 'і', 'І'),
+    (21, 'ң', 'Ң'),
+    (22, ',', ';'),
+    (23, 'ғ', 'Ғ'),
+    (24, 'һ', 'Һ'),
+    (25, 'ұ', 'Ұ'),
+    (26, '.', ':'),
+    (27, 'ө', 'Ө'),
+    (28, 'ү', 'Ү'),
+    (29, 'қ', 'Қ'),
+    (30, 'ъ', 'Ъ'),
+    (31, 'щ', 'Щ'),
+    (32, 'г', 'Г'),
+    (33, 'х', 'Х'),
+    (34, 'ш', 'Ш'),
+    (35, 'з', 'З'),
+    (37, 'д', 'Д'),
+    (38, 'о', 'О'),
+    (39, 'э', 'Э'),
+    (40, 'л', 'Л'),
+    (41, 'ж', 'Ж'),
+    (42, 'ё', 'Ё'),
+    (43, 'б', 'Б'),
+    (44, '/', '?'),
+    (45, 'т', 'Т'),
+    (46, 'ь', 'Ь'),
+    (47, 'ю', 'Ю'),
+    (50, '[', ']'),
+];
+// TODO(Task 40): Windows equivalents (Ukrainian Enhanced, Belarusian, Kazakh, German, Polish Programmers).
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +628,24 @@ mod tests {
         let km = KeyMap::new(&[(Lang::Ru, RU_MAC), (Lang::En, US)]);
         assert_eq!(km.langs(), [Lang::Ru, Lang::En]);
         assert_eq!(km.char_for(Lang::Xx, 0, false), None);
+    }
+
+    #[test]
+    fn fixtures_type_every_letter() {
+        for &l in Lang::ALL {
+            let km = KeyMap::mac(&[l]);
+            for c in (0..0x500)
+                .filter_map(char::from_u32)
+                .filter(|&c| l.is_letter(c))
+            {
+                assert!(km.key_for(l, c).is_some(), "{l:?} {c}");
+            }
+        }
+        let km = KeyMap::mac(&[Lang::En, Lang::Uk, Lang::Be, Lang::Kk]);
+        let c = |s, l| km.convert(s, Lang::En, l);
+        assert_eq!(c("ghbdsn", Lang::Uk), "привіт");
+        assert_eq!(c("lpzreq", Lang::Be), "дзякуй");
+        assert_eq!(c("c2ktv", Lang::Kk), "сәлем");
     }
 
     #[test]

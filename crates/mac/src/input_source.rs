@@ -108,8 +108,8 @@ fn current_source() -> Option<CFType> {
     (!p.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(p) })
 }
 
-/// Enabled keyboard layouts (not input methods).
-fn enabled_layouts() -> Vec<CFType> {
+/// Keyboard layouts (not input methods): the enabled ones, or with `all` every installed one.
+fn layouts(all: bool) -> Vec<CFType> {
     // SAFETY: reading framework constants.
     let (k, v) = unsafe { (kTISPropertyInputSourceType, kTISTypeKeyboardLayout) };
     // SAFETY: constants are valid CFStrings for the process lifetime.
@@ -120,7 +120,7 @@ fn enabled_layouts() -> Vec<CFType> {
         )])
     };
     // SAFETY: valid dictionary; returns a +1 array or null.
-    let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), 0) };
+    let list = unsafe { TISCreateInputSourceList(filter.as_concrete_TypeRef(), all as u8) };
     if list.is_null() {
         return Vec::new();
     }
@@ -133,7 +133,7 @@ impl Sources {
     /// Per supported language (the first of a layout's languages decides): the current layout,
     /// else a preferred one (ABC/US for EN), else the first enabled one. Needs two languages.
     pub fn find() -> Result<Sources, String> {
-        let layouts: Vec<(CFType, String, Option<Lang>)> = enabled_layouts()
+        let layouts: Vec<(CFType, String, Option<Lang>)> = layouts(false)
             .into_iter()
             .map(|s| {
                 let (id, lang) = (
@@ -147,6 +147,7 @@ impl Sources {
         let preferred = |lang| match lang {
             Lang::En => &["com.apple.keylayout.ABC", "com.apple.keylayout.US"][..],
             Lang::Ru => &["com.apple.keylayout.Russian"][..],
+            _ => &[][..],
         };
         let pick = |lang: Lang| {
             let cands: Vec<_> = layouts
@@ -207,6 +208,17 @@ impl Sources {
 }
 
 impl Source {
+    /// An installed keyboard layout by TIS id, enabled or not (`examples/dump_layouts.rs`).
+    pub fn installed(id: &str) -> Option<Source> {
+        layouts(true)
+            .into_iter()
+            .find(|s| id_of(s) == id)
+            .map(|src| Source {
+                src,
+                id: id.to_string(),
+            })
+    }
+
     /// `TISSelectInputSource`. Main thread only (TIS expects it); see `Inner::switch_layout`.
     pub fn select(&self) {
         // SAFETY: a valid input source, kept alive by `self`.

@@ -119,7 +119,7 @@ impl Session {
         }
         let store = Store::new(store_dir);
         let data = store.load()?;
-        let user = Arc::new(Mutex::new(UserData::from_data(&data)));
+        let user = Arc::new(Mutex::new(UserData::from_data(&data, keymap.langs())));
         let engine = Engine::new(
             keymap.clone(),
             Detector::embedded(keymap.langs()),

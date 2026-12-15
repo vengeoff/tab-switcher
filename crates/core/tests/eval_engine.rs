@@ -109,7 +109,7 @@ impl Sim {
                 .collect(),
             warnings: Vec::new(),
         };
-        let mut user = Box::new(UserData::from_data(&data));
+        let mut user = Box::new(UserData::from_data(&data, &[Lang::En, Lang::Ru]));
         let (words, mut r) =
             text_words(text, &KeyMap::us_russian(), &Detector::embedded(Lang::ALL));
         user.learn_words(words, &mut r);

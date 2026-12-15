@@ -18,7 +18,7 @@ fn empty() -> Data {
 }
 
 fn user() -> UserData {
-    UserData::from_data(&empty())
+    UserData::from_data(&empty(), &[En, Ru])
 }
 
 fn out(u: &UserData) -> Data {
@@ -95,7 +95,7 @@ fn privacy_filter_blocks_persisting() {
 fn learning_off_is_noop() {
     let mut d = empty();
     d.settings.learning = false;
-    let mut u = UserData::from_data(&d);
+    let mut u = UserData::from_data(&d, &[En, Ru]);
     u.undo("ghbdtn", En);
     u.manual("ghbdtn", En);
     for _ in 0..LEARNED_K {
@@ -128,7 +128,7 @@ fn counts_saturate() {
     let mut d = empty();
     d.learned = vec![("ghbdtn".into(), En, u32::MAX - 1)];
     d.app_prior = vec![("a".into(), En, u32::MAX), ("a".into(), Ru, u32::MAX)];
-    let mut u = UserData::from_data(&d);
+    let mut u = UserData::from_data(&d, &[En, Ru]);
     u.undo("ghbdtn", En);
     assert_eq!(u.learned("ghbdtn", En), u32::MAX);
     u.accepted("hello", En, "a");
@@ -151,7 +151,7 @@ fn learned_cap_evicts_lowest_count_then_largest_key() {
         })
         .chain([("aaa".into(), En, 1), ("zzz".into(), En, 1)])
         .collect();
-    let mut u = UserData::from_data(&d);
+    let mut u = UserData::from_data(&d, &[En, Ru]);
     u.manual("newword", En);
     let rows = u.learned_rows();
     assert_eq!(rows.len(), LEARNED_CAP);
@@ -257,7 +257,7 @@ fn from_data_write_into_round_trip() {
     d.app_prior = vec![("com.a".into(), En, 3), ("com.a".into(), Ru, 7)];
     d.warnings = vec!["keep me".into()];
     d.settings.sound = true;
-    let u = UserData::from_data(&d);
+    let u = UserData::from_data(&d, &[En, Ru]);
     let mut back = empty();
     back.settings.sound = false;
     back.warnings = vec!["other".into()];
@@ -283,7 +283,7 @@ fn from_data_reapplies_rules() {
         ("a".into(), En, 4),
         ("привет".into(), En, 4),
     ];
-    let u = UserData::from_data(&d);
+    let u = UserData::from_data(&d, &[En, Ru]);
     assert_eq!(u.exceptions(), ["ssh"]);
     assert_eq!(u.learned_rows(), [("ghbdtn".into(), En, 4)]);
 }
@@ -300,7 +300,7 @@ fn accepted_skips_pending_for_learned_word() {
 fn learning_flag_comes_from_settings() {
     let mut d = empty();
     d.settings.learning = false;
-    let mut u = UserData::from_data(&d);
+    let mut u = UserData::from_data(&d, &[En, Ru]);
     u.undo("ghbdtn", En);
     assert_eq!(u.learned("ghbdtn", En), 0);
 }
@@ -541,11 +541,14 @@ fn adaptive_off_without_learning_and_cleared_with_it() {
     // Saved and loaded; an out-of-range shift from disk is clamped.
     let mut d = out(&u);
     assert_eq!(
-        UserData::from_data(&d).margin_adj(En, Ru),
+        UserData::from_data(&d, &[En, Ru]).margin_adj(En, Ru),
         u.margin_adj(En, Ru)
     );
     d.stats[0].2.shift = -9.0;
-    assert_eq!(UserData::from_data(&d).margin_adj(En, Ru), -ADAPT_MAX);
+    assert_eq!(
+        UserData::from_data(&d, &[En, Ru]).margin_adj(En, Ru),
+        -ADAPT_MAX
+    );
     u.set_learning(false);
     assert_eq!(u.margin_adj(En, Ru), 0.0);
     events(&mut u, Stat::Manual, 50);

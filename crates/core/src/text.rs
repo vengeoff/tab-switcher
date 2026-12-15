@@ -5,9 +5,13 @@ use crate::layout::{KeyMap, Lang, Script};
 /// only layouts of another script are targets; of several targets (or with no single script)
 /// the reading whose words score higher wins, the first on a tie.
 pub fn convert_selection(keymap: &KeyMap, det: &Detector, text: &str) -> (String, Lang) {
-    let latin = text.chars().any(|c| c.is_ascii_alphabetic());
-    let cyrillic = text.chars().any(|c| matches!(c, '\u{400}'..='\u{4ff}'));
-    let only = match (latin, cyrillic) {
+    // A letter of some shipped language of the script.
+    let has = |s: Script| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .any(|c| Lang::ALL.iter().any(|l| l.script() == s && l.is_letter(c)))
+    };
+    let only = match (has(Script::Latin), has(Script::Cyrillic)) {
         (true, false) => Some(Script::Latin),
         (false, true) => Some(Script::Cyrillic),
         _ => None,
