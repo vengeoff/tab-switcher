@@ -92,7 +92,13 @@ impl Settings {
 
     /// The user's profile of `app`, else the built-in one, else the defaults.
     pub fn profile(&self, app: &str) -> AppProfile {
-        if let Some(p) = self.apps.get(app) {
+        // Case ignored: Windows exe names (`Code.exe`) come in any case.
+        if let Some(p) = self.apps.get(app).or_else(|| {
+            self.apps
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(app))
+                .map(|(_, p)| p)
+        }) {
             return *p;
         }
         let builtin = |p: &str| match p.strip_suffix('*') {
@@ -152,5 +158,7 @@ mod tests {
         };
         s.apps.insert("com.microsoft.VSCode".into(), own);
         assert_eq!(s.profile("com.microsoft.VSCode"), own);
+        s.apps.insert("Code.exe".into(), own);
+        assert_eq!(s.profile("code.exe"), own);
     }
 }

@@ -3,7 +3,7 @@
 use crate::detect::{Detector, Evidence, LEARNED_K};
 use crate::engine::{LearnSink, Stat};
 use crate::io;
-use crate::layout::Lang;
+use crate::layout::{KeyMap, Lang};
 use crate::store::Data;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
@@ -76,31 +76,45 @@ pub struct LearnReport {
     pub skipped: usize,
 }
 
-/// First step of "learn from my text", needs no lock: the words of `langs` that pass the
-/// privacy filter, are missing from `dict` and occur at least twice, for `UserData::learn_words`.
-/// Only these words are kept, never the text.
-pub fn text_words(
-    text: &str,
-    langs: &[Lang],
-    dict: &Detector,
-) -> (Vec<(String, Lang)>, LearnReport) {
-    let mut seen: HashMap<String, u32> = HashMap::new();
+/// First step of "learn from my text", needs no lock: the words of the active layouts that pass
+/// the privacy filter, are missing from `dict` and occur at least twice, for
+/// `UserData::learn_words`. Only these words are kept, never the text. Tokens are split on
+/// whitespace and left out when they are pieces of URLs, emails, code or base64 (a digit or one
+/// of `/@:._=` inside, or camelCase), or typed in the wrong layout: a word whose reading in
+/// another layout is a dictionary word (`ghbdtn`) would stop that word's correction.
+pub fn text_words(text: &str, km: &KeyMap, dict: &Detector) -> (Vec<(String, Lang)>, LearnReport) {
+    // Lowercase token -> (occurrences, looks like code).
+    let mut seen: HashMap<String, (u32, bool)> = HashMap::new();
     let mut r = LearnReport::default();
-    for t in text
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|t| !t.is_empty())
-    {
+    for t in text.split_whitespace() {
+        let t = t.trim_matches(|c: char| !c.is_alphabetic());
+        if t.is_empty() {
+            continue;
+        }
         r.words_seen += 1;
-        *seen.entry(t.to_lowercase()).or_default() += 1;
+        let code = t.chars().any(|c| c.is_numeric() || "/@:._=".contains(c))
+            || t.chars()
+                .zip(t.chars().skip(1))
+                .any(|(a, b)| a.is_lowercase() && b.is_uppercase());
+        let e = seen.entry(t.to_lowercase()).or_default();
+        *e = (e.0 + 1, e.1 || code);
     }
+    let langs = km.langs();
+    let wrong_layout = |w: &str, l: Lang| {
+        langs
+            .iter()
+            .any(|&o| o != l && dict.is_dict_word(&km.convert(w, l, o), o))
+    };
     let mut words = Vec::new();
-    for (w, n) in seen {
+    for (w, (n, code)) in seen {
         let before = words.len();
-        if n >= 2 {
+        if n >= 2 && !code {
             words.extend(
                 langs
                     .iter()
-                    .filter(|&&l| storable(&w, l) && !dict.is_dict_word(&w, l))
+                    .filter(|&&l| {
+                        storable(&w, l) && !dict.is_dict_word(&w, l) && !wrong_layout(&w, l)
+                    })
                     .map(|&l| (w.clone(), l)),
             );
         }

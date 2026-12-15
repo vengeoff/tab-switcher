@@ -44,7 +44,7 @@ struct MenuBarLabel: View {
                 Image(systemName: model.symbol)
             }
         }
-        .accessibilityLabel(model.statusText)
+        .accessibilityLabel(model.hint.map { "Возможно, слово в раскладке \($0.uppercased())" } ?? model.statusText)
             .task {
                 if !model.running {
                     openWindow(id: "onboarding")

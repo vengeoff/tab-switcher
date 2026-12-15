@@ -126,6 +126,9 @@ struct Word {
     lang: Lang,
     /// Already switched (auto or by hand): no further auto switch for this word.
     switched: bool,
+    /// The detector judged it at its boundary (auto switch on in the app, 3+ letters, not glued):
+    /// only then is a hand convert a miss for the adaptive margin (Task 28).
+    judged: bool,
 }
 
 impl Word {
@@ -135,6 +138,7 @@ impl Word {
             typed: String::new(),
             lang: Lang::En,
             switched: false,
+            judged: false,
         }
     }
 
@@ -147,6 +151,7 @@ impl Word {
         self.keys.clear();
         self.typed.clear();
         self.switched = false;
+        self.judged = false;
     }
 
     fn len(&self) -> usize {
@@ -423,7 +428,7 @@ impl Engine {
         let delete = w.len() + tail.as_ref().map_or(0, |t| t.chars().count());
         match undo {
             Some((l, _)) => self.user.count(l, w.lang, Stat::Undo),
-            None if !cycle && !w.switched => self.user.count(w.lang, to, Stat::Manual),
+            None if !cycle && !w.switched && w.judged => self.user.count(w.lang, to, Stat::Manual),
             None => {}
         }
         w.flip(&self.keymap, to);
@@ -588,7 +593,9 @@ impl Engine {
             return replace(delete, r, None);
         }
         let p = self.settings.profile(app);
-        let to = if self.settings.auto_switch && !p.manual_only && !w.switched {
+        let judge = self.settings.auto_switch && !p.manual_only && !w.switched;
+        w.judged = judge && w.len() >= 3 && self.glue == 0;
+        let to = if judge {
             let (c, n) = cands(w, &self.readings);
             self.detector
                 .decide(
@@ -1091,6 +1098,15 @@ mod tests {
         // Kept, converted by hand, then cycled back.
         s.typ("hello ", En);
         s.convert();
+        s.convert();
+        // Not judged by the detector, so no miss: 2 letters, auto switch off.
+        s.typ("hi ", En);
+        s.convert();
+        s.e.set_settings(Settings {
+            auto_switch: false,
+            ..Settings::default()
+        });
+        s.typ("world ", En);
         s.convert();
         // Early switch.
         s.e.set_settings(Settings::default());

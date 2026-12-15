@@ -23,6 +23,10 @@ const CTX_BIAS: f32 = 0.5;
 const STRICT_BIAS: f32 = 0.5;
 /// Low-confidence hint (Task 29): a kept word whose other reading wins by more than MARGIN - HINT_BAND.
 const HINT_BAND: f32 = 0.3;
+/// A negative adaptive shift (Task 28) never takes the margin below this, or below the unshifted
+/// margin if that is lower already: at -0.3 plus the context bonus it reached 0 and switched
+/// words whose other reading was no better (`enzym` -> `утянь`).
+const ADAPT_FLOOR: f32 = 0.3;
 /// Several readings would switch: the best one wins only by this much `score` over the next.
 /// Not tuned yet: no shipped language pair shares a script.
 const MULTI_MARGIN: f32 = 0.8;
@@ -448,12 +452,19 @@ impl Detector {
         if ev.is_exception(&t) || ev.learned(&t, typed_lang) >= LEARNED_K {
             return Keep;
         }
-        if ev.learned(&o, other_lang) >= LEARNED_K {
-            return Switch;
-        }
         let (tm, om) = (self.model(typed_lang), self.model(other_lang));
         let t_count = if t_ok { tm.count(&t) } else { None };
         let o_count = if o_ok { om.count(&o) } else { None };
+        // A learned reading wins, but over a top typed word only if learned twice (2K: one hand
+        // convert adds K/2) or typed in caps like the convert that taught it (`МЫ` -> `VS`).
+        let lo = ev.learned(&o, other_lang);
+        if lo >= LEARNED_K
+            && (t_count.is_none_or(|c| c < tm.top_short)
+                || lo >= 2 * LEARNED_K
+                || !typed.chars().any(char::is_lowercase))
+        {
+            return Switch;
+        }
         let rarer = |r: u64| {
             t_count
                 .zip(o_count)
@@ -495,9 +506,9 @@ impl Detector {
             .max(near(&o, o_ok, om, other_lang))
             - STRAY * tn.saturating_sub(on) as f32;
         let stray_t = STRAY * on.saturating_sub(tn) as f32;
-        let m = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang)
-            + if ctx.strict { STRICT_BIAS } else { 0.0 }
-            + ev.margin_adj(typed_lang, other_lang);
+        let base = margin(ev, app, other_lang) - ctx_prior(ctx, other_lang)
+            + if ctx.strict { STRICT_BIAS } else { 0.0 };
+        let m = (base + ev.margin_adj(typed_lang, other_lang)).max(base.min(ADAPT_FLOOR));
         let wins = |st: f32, m: f32| so >= MIN_OTHER && so - st > m;
         // Switch only if `so` beats both typed scores; the typed typo search runs only then.
         let st = self.score_clean(&t, t_ok, typed_lang) - stray_t;
@@ -621,11 +632,8 @@ mod tests {
             self.exc.contains(&w)
         }
         fn learned(&self, w: &str, l: Lang) -> u32 {
-            if self.learned.contains(&(w, l)) {
-                LEARNED_K
-            } else {
-                0
-            }
+            // Each listing adds LEARNED_K.
+            self.learned.iter().filter(|&&x| x == (w, l)).count() as u32 * LEARNED_K
         }
         fn app_prior(&self, _app: &str, l: Lang) -> f32 {
             match self.prior {
@@ -801,14 +809,23 @@ mod tests {
 
     #[test]
     fn learned_other_switches() {
-        let ev = Ev {
+        // Over a top typed word, one learning (K) is not enough unless typed in caps (`МЫ` -> `VS`).
+        let once = Ev {
             learned: vec![("руддщ", Ru)],
             ..Ev::default()
         };
-        assert_eq!(
-            D.decide_pair("hello", En, "руддщ", flip(En), &ev, "", Ctx::default()),
-            Switch
-        );
+        let twice = Ev {
+            learned: vec![("руддщ", Ru); 2],
+            ..Ev::default()
+        };
+        for (typed, other, ev, want) in [
+            ("hello", "руддщ", &once, Keep),
+            ("HELLO", "РУДДЩ", &once, Switch),
+            ("hello", "руддщ", &twice, Switch),
+        ] {
+            let d = D.decide_pair(typed, En, other, flip(En), ev, "", Ctx::default());
+            assert_eq!(d, want, "{typed}");
+        }
     }
 
     #[test]

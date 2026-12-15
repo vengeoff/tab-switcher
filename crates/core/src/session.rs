@@ -9,7 +9,7 @@ use crate::detect::{Detector, Evidence};
 use crate::engine::{Engine, LearnSink, Stat};
 use crate::io;
 use crate::layout::{KeyMap, Lang};
-use crate::learn::{LearnReport, UserData, parse_import, text_words};
+use crate::learn::{LEARNED_CAP, LearnReport, UserData, parse_import, text_words};
 use crate::settings::Settings;
 use crate::store::{Data, Store, write_atomic};
 use std::io::Read;
@@ -284,31 +284,34 @@ impl Session {
         let p = path.display();
         let bad = |m: &str| Err(Error::Invalid(format!("{p}: {m}")));
         if !self.settings().learning {
-            return bad("learning is off");
+            return bad("обучение выключено");
         }
         let mut bytes = Vec::new();
         std::fs::File::open(path)
             .and_then(|f| f.take(LEARN_TEXT_MAX + 1).read_to_end(&mut bytes))
             .map_err(|e| Error::Io(format!("{p}: {e}")))?;
         if bytes.len() as u64 > LEARN_TEXT_MAX {
-            return bad(&format!("larger than {} MiB", LEARN_TEXT_MAX >> 20));
+            return bad(&format!("файл больше {} МБ", LEARN_TEXT_MAX >> 20));
         }
         let Ok(text) = String::from_utf8(bytes) else {
-            return bad("not UTF-8 text");
+            return bad("это не текст в UTF-8");
         };
         if text.contains('\0') {
-            return bad("not a text file");
+            return bad("это не текстовый файл");
         }
         if let Some(n) = text
             .lines()
             .position(|l| l.chars().count() > LEARN_LINE_MAX)
         {
             return bad(&format!(
-                "line {} is longer than {LEARN_LINE_MAX} characters",
+                "строка {} длиннее {LEARN_LINE_MAX} символов",
                 n + 1
             ));
         }
-        let (words, mut r) = text_words(&text, self.keymap.langs(), &self.detector);
+        let (mut words, mut r) = text_words(&text, &self.keymap, &self.detector);
+        // Words past the cap would only be skipped, under the lock the keyboard callback waits on.
+        r.skipped += words.len().saturating_sub(LEARNED_CAP);
+        words.truncate(LEARNED_CAP);
         lock(&self.user).learn_words(words, &mut r);
         self.save(true)?;
         Ok(r)

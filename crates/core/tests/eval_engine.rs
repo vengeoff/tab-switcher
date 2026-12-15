@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 use tabswitcher_core::detect::Detector;
 use tabswitcher_core::engine::{Action, Engine, KeyInput};
+use tabswitcher_core::io::PairStats;
 use tabswitcher_core::layout::{KeyMap, Lang};
 use tabswitcher_core::learn::{UserData, text_words};
 use tabswitcher_core::settings::Settings;
@@ -74,11 +75,12 @@ impl Sim {
     /// Fresh install: default settings and exception lists, learning off so results do not
     /// depend on the order of the data.
     fn new() -> Sim {
-        Sim::with(false, "")
+        Sim::with(false, "", 0.0)
     }
 
-    /// `text`: taught with "learn from my text" first (Task 30).
-    fn with(learning: bool, text: &str) -> Sim {
+    /// `text`: taught with "learn from my text" first (Task 30). `shift`: a fixed adaptive margin
+    /// shift on both pairs (Task 28), with learning on.
+    fn with(learning: bool, text: &str, shift: f32) -> Sim {
         let settings = Settings {
             learning,
             hint: true,
@@ -94,11 +96,22 @@ impl Sim {
             autoreplace: Vec::new(),
             learned: Vec::new(),
             app_prior: Vec::new(),
-            stats: Vec::new(),
+            stats: [(Lang::En, Lang::Ru), (Lang::Ru, Lang::En)]
+                .into_iter()
+                .filter(|_| shift != 0.0)
+                .map(|(a, b)| {
+                    let p = PairStats {
+                        shift,
+                        ..PairStats::default()
+                    };
+                    (a, b, p)
+                })
+                .collect(),
             warnings: Vec::new(),
         };
         let mut user = Box::new(UserData::from_data(&data));
-        let (words, mut r) = text_words(text, Lang::ALL, &Detector::embedded(Lang::ALL));
+        let (words, mut r) =
+            text_words(text, &KeyMap::us_russian(), &Detector::embedded(Lang::ALL));
         user.learn_words(words, &mut r);
         if !text.is_empty() {
             println!("learned_text: {r:?}");
@@ -455,7 +468,7 @@ fn run(
 /// Task 28: learning on, the user undoes every broken word and converts every missed one
 /// right after its Space. (broken, missed) per pass over `data`, the same each pass.
 fn adaptive(data: &[Vec<Word>], passes: usize) -> (Vec<(u32, u32)>, Sim) {
-    let mut sim = Sim::with(true, "");
+    let mut sim = Sim::with(true, "", 0.0);
     let mut out = Vec::new();
     for _ in 0..passes {
         let mut rng = 3;
@@ -511,18 +524,33 @@ fn eval_engine() {
         5,
     );
     sim.app = APP;
-    let text: Vec<String> = mixed().into_iter().flatten().map(|w| w.text).collect();
-    let mut taught = Sim::with(false, &text.join(" ").repeat(2));
+    // Task 30: the user's text is the sentence corpus plus `mixed`, once: only words it has
+    // twice are learned.
+    let text: Vec<String> = sentences()
+        .into_iter()
+        .chain(mixed())
+        .flatten()
+        .map(|w| w.text)
+        .collect();
+    let mut taught = Sim::with(false, &text.join(" "), 0.0);
+    // Task 28: the lowest adaptive shift on both pairs; mixed text adds the context bonus.
+    let mut shifted = Sim::with(true, "", -0.3);
+    let mut right = sentences();
+    right.extend(tokens());
+    right.extend(mixed());
     let scenarios = [
         ("strict", strict),
         ("start_right", run(&mut sim, &base, |l, _| l, 0.0, 1)),
         ("start_wrong", run(&mut sim, &base, |l, _| other(l), 0.0, 2)),
         ("mixed", run(&mut sim, &mixed(), |l, _| l, MANUAL_SWITCH, 3)),
-        // Task 30: names and jargon of `mixed` learned from its text, given twice so that every
-        // word not in the dictionary qualifies (2+ occurrences).
+        // Task 30: words learned from text.
         (
             "learned_text",
             run(&mut taught, &mixed(), |l, _| l, MANUAL_SWITCH, 3),
+        ),
+        (
+            "shift_min",
+            run(&mut shifted, &right, |l, _| l, MANUAL_SWITCH, 6),
         ),
         (
             "typo",
@@ -612,10 +640,14 @@ fn eval_engine() {
             assert!(t.broken <= max, "{name} {slice}: {} broken", t.broken);
         }
     }
-    // Task 28: corrections teach; the shift stays in bounds. Pass 2 breaks `мы` -> `vs` (`VS` was
-    // converted by hand in pass 1) until undos teach `мы`: wave-1 learning, not the shift.
+    // Task 28: no pass breaks text, corrections teach, the shift stays in bounds. Here it does not
+    // move: only misses the detector judged count (3+ letters), about 2 of 80 corrections a pass,
+    // under MISS_HIGH. Its floor is `shift_min` above.
     let (first, last) = (passes[0], passes[passes.len() - 1]);
-    assert!(last.0 * 10 <= first.0 * 7 && last.1 < first.1, "{passes:?}");
+    assert!(
+        passes.iter().all(|p| p.0 == 0) && last.1 < first.1,
+        "{passes:?}"
+    );
     assert!(shift.iter().all(|s| s.abs() <= 0.3 + 1e-6), "{shift:?}");
 }
 

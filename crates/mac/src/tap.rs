@@ -350,7 +350,7 @@ fn command(inner: &Arc<Inner>, cmd: Command, proxy: CGEventTapProxy, app: &str) 
             }
         }
         Command::Pause => inner.toggle_pause(),
-        _ => selection_command(inner, cmd),
+        _ => selection_command(inner, cmd, app),
     }
 }
 
@@ -425,7 +425,7 @@ fn perform(
 
 /// Convert selection / transliterate / toggle case on a worker thread (AX and ⌘C are slow).
 /// A hotkey pressed while one is running is ignored.
-fn selection_command(inner: &Arc<Inner>, cmd: Command) {
+fn selection_command(inner: &Arc<Inner>, cmd: Command, app: &str) {
     /// Ends the selection command on every path (panic, failed spawn included).
     struct Selecting(Arc<Inner>);
     impl Drop for Selecting {
@@ -437,6 +437,7 @@ fn selection_command(inner: &Arc<Inner>, cmd: Command) {
     if inner.selecting.swap(true, Relaxed) {
         return;
     }
+    let delay = inner.session.engine().key_delay_us(app);
     let guard = Selecting(inner.clone());
     // A failed spawn drops the closure, and the guard with it.
     let _ = thread::Builder::new().spawn(move || {
@@ -457,7 +458,7 @@ fn selection_command(inner: &Arc<Inner>, cmd: Command) {
                     s
                 }
             },
-            inner.delay_us.load(Relaxed),
+            delay,
         );
         if let Some(l) = lang {
             inner.switch_layout(l);

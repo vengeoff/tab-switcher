@@ -6,7 +6,7 @@ use crate::tap;
 use core_foundation::runloop::CFRunLoop;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
@@ -83,7 +83,6 @@ pub type Listener = Box<dyn Fn(Event) + Send + Sync>;
 pub(crate) struct Inner {
     pub session: Session,
     pub hotkeys: Mutex<Hotkeys>,
-    pub delay_us: AtomicU32,
     sources: Sources,
     layout: AtomicU8,
     /// Layout `switch_layout` asked the system for, until the system reports it (NO_LAYOUT: none).
@@ -173,7 +172,6 @@ impl Inner {
         let changed = self.session.update(f)?;
         let s = self.session.settings();
         *hk = Hotkeys::from_settings(&s);
-        self.delay_us.store(s.key_delay_us, Relaxed);
         drop(hk);
         if changed {
             self.emit(Event::Paused(!s.enabled));
@@ -229,7 +227,6 @@ impl Service {
         let s = session.settings();
         let inner = Arc::new(Inner {
             hotkeys: Mutex::new(Hotkeys::from_settings(&s)),
-            delay_us: AtomicU32::new(s.key_delay_us),
             session,
             sources,
             layout: AtomicU8::new(NO_LAYOUT),
