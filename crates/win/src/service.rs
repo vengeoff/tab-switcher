@@ -48,6 +48,8 @@ pub enum Event {
     SwitchFailed,
     /// The foreground window runs elevated: the engine is paused there (no `uiAccess`).
     Elevated(bool),
+    /// Low-confidence hint: the word just finished may belong in layout `Lang` (Task 29).
+    Hint(Lang),
 }
 
 #[derive(Debug)]
@@ -415,6 +417,11 @@ impl Keys {
             opt: m & OPT != 0,
         };
         let action = self.inner.session.engine().on_key(k, layout, &self.app);
+        if let Action::Hint(l) = action {
+            // The hint keeps the text: the key goes through.
+            self.inner.emit(Event::Hint(l));
+            return Out::Pass;
+        }
         if action == Action::None {
             return Out::Pass;
         }
