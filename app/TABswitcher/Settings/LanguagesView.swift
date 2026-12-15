@@ -82,7 +82,7 @@ struct LanguagesView: View {
     }
 
     private func name(_ code: String) -> String {
-        Locale.current.localizedString(forLanguageCode: code)?.capitalized ?? code
+        Locale(identifier: "ru").localizedString(forLanguageCode: code)?.capitalized ?? code
     }
 
     private func load() {

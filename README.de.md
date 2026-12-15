@@ -60,21 +60,22 @@ Du tippst im falschen Layout und drückst die Leertaste. Tab Switcher löscht `g
 
 ## Sprachen
 
-Russisch, Englisch, Ukrainisch, Belarussisch, Kasachisch, Deutsch und Polnisch. Bis zu vier können gleichzeitig aktiv sein, jeweils mit einem Layout pro Sprache. Layoutvarianten wie ABC, US, Russian und Russian PC werden aus den auf deinem Rechner installierten Layouts gelesen.
+Russisch, Englisch, Ukrainisch, Belarussisch, Kasachisch, Deutsch und Polnisch. Bis zu vier können gleichzeitig aktiv sein, jeweils mit einem Layout pro Sprache. Layoutvarianten wie ABC, US, Russian und Russian PC werden aus den auf deinem Rechner installierten Layouts gelesen. Unter macOS sind standardmäßig die Sprache der aktuellen Belegung und ihre automatischen Partner aktiv, meist Englisch und Russisch; Sprachen nur per Tastenkürzel werden in den Einstellungen von Hand eingeschaltet.
 
 Paare mit unterschiedlichen Schriften (kyrillisch und lateinisch) ergeben in der falschen Belegung eindeutigen Unsinn und können deshalb automatisch umschalten. Teilen sich zwei Sprachen eine Schrift oder den größten Teil ihrer Wörter, ist ein Fehler von einem echten Wort kaum zu unterscheiden: Solche Paare funktionieren nur per Tastenkürzel (doppeltes Shift) und schalten nie von selbst um. Den Modus jedes Paares bestimmt sein eigener Auswertungslauf, und ein Paar, das die Qualitätsschwelle verfehlt, wird nur mit Tastenkürzel ausgeliefert.
 
 | Paar | Modus |
 |---|---|
 | Englisch ↔ Russisch | Automatisch |
-| Englisch ↔ Ukrainisch | TODO(pairs) |
-| Englisch ↔ Belarussisch | TODO(pairs) |
-| Englisch ↔ Kasachisch | TODO(pairs) |
-| Englisch ↔ Deutsch | TODO(pairs) |
-| Englisch ↔ Polnisch | TODO(pairs) |
-| Russisch ↔ Ukrainisch | TODO(pairs) |
-| Russisch ↔ Deutsch | TODO(pairs) |
-| Russisch ↔ Polnisch | TODO(pairs) |
+| Englisch ↔ Ukrainisch | Automatisch |
+| Englisch ↔ Belarussisch | Automatisch |
+| Englisch ↔ Kasachisch | Nur per Tastenkürzel |
+| Englisch ↔ Deutsch | Nur per Tastenkürzel |
+| Englisch ↔ Polnisch | Nur per Tastenkürzel |
+| Russisch ↔ Ukrainisch | Nur per Tastenkürzel |
+| Russisch ↔ Deutsch | Automatisch |
+| Russisch ↔ Polnisch | Automatisch |
+| Jedes andere Paar | Nur per Tastenkürzel |
 
 ## Genauigkeit und Geschwindigkeit
 
@@ -92,7 +93,7 @@ Gemessen an den Bewertungsdatensätzen in diesem Repository, Russisch und Englis
 | Speicher, macOS-App mit laufendem Kern | etwa 28 MB (Schätzung) |
 | CPU im Leerlauf | 0,0 % |
 
-Werte je Sprachpaar für die neuen Sprachen: TODO(pairs). Windows wurde noch nicht gemessen.
+Precision und Recall je Sprachpaar, mit zwei und mit drei aktiven Sprachen: [docs/eval.md](docs/eval.md#per-pair). Windows wurde noch nicht gemessen.
 
 ## Im Vergleich mit Punto Switcher und Caramba Switcher
 

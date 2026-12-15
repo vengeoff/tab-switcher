@@ -179,7 +179,17 @@ const HAND: &[(&str, &str, &str)] = &[
     ("ru", "сегодгя", "keep"),
     ("ru", "спасибл", "keep"),
     ("ru", "хорлшо", "keep"),
+    // Review T31B-36: letters that read as punctuation in EN, DE, PL (`,the`, `;;\im`).
+    ("ru", "беру", "keep"),
+    ("ru", "бег", "keep"),
+    ("ru", "бюя", "keep"),
+    ("ru", "бук", "keep"),
+    ("ru", "жжёшь", "keep"),
 ];
+
+/// Hand switch rows the label rule keeps: known misses, not wrong rows. `ину` (bye) is 326x
+/// rarer than `bye` once counts are normalized (Task 31B).
+const HAND_LABEL_MISSES: &[&str] = &["ину"];
 
 /// splitmix64: dependency-free and stable across Rust versions.
 fn next(state: &mut u64) -> u64 {
@@ -255,10 +265,12 @@ pub fn run(corpus: &str, assets: &str, out: &str) {
         let l = lang_of(code);
         let lower = typed.to_lowercase();
         let intended = count(other(l), &km.convert(&lower, l, other(l))).unwrap_or(0);
-        // A known miss, not a wrong row: `ину` (bye): 326x once counts are normalized (Task 31B).
-        if want == "switch" && label(l, &lower, intended) != "switch" {
-            eprintln!("{typed}: hand switch row the label rule keeps");
-        }
+        assert!(
+            want != "switch"
+                || label(l, &lower, intended) == "switch"
+                || HAND_LABEL_MISSES.contains(&typed),
+            "{typed}: hand switch row the label rule keeps"
+        );
         row(l, typed, want, "hand");
     }
     fs::write(out, &tsv).unwrap();

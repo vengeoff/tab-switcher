@@ -190,31 +190,52 @@ Over the dictionaries (3+ letters, a typed dictionary word against a dictionary 
 
 `start_right` is unchanged (0 broken). `wrong` falls by 50 on `start_wrong`: fewer words missed at the start of a sentence leave fewer later words in the wrong layout. Hints (off by default) on `start_wrong` drop from 46 (43 right) to 5 (2 right) for the same reason: most missed words they flagged are now typed after a fixed word. Word-level eval: precision 1.0000, recall 0.9797 (`rtu'` → `кегэ` now fixed, `ину` missed); early switches 787 true, 0 false.
 
-## Per pair (Task 32)
+## Per pair
 
-`build-models gen-eval <corpus> assets <out.tsv> a:b` writes `crates/core/tests/data/eval-a-b.tsv` over `KeyMap::mac` (layouts dumped from a Mac with `cargo run -p tabswitcher-mac --example dump_layouts`). It samples 1 000 dictionary words (ranks 1–100k) and 500 held-out words (ranks 200k–300k) per language. It adds the default exceptions (en, ru) and 15–20 hand words per language. A word gives a keep row and, per other language, a wrong-layout row labelled with the intended language. The wrong-layout row is skipped when the reading equals the word, or when a letter needs Option. `tests/eval.rs` (`pairs`) measures pair files ungated (words of 3+ letters). `pair_mode` in detect.rs is set from this table: `Auto` only at precision >= 0.995, recall >= 0.95, and no false early switch.
+`build-models gen-eval <corpus> assets <out.tsv> a:b[:c]` writes `crates/core/tests/data/eval-a-b.tsv` (or `eval-multi-a-b-c.tsv`) over `KeyMap::mac` (layouts dumped from a Mac with `cargo run -p tabswitcher-mac --example dump_layouts`). It samples 1 000 dictionary words (ranks 1–100k) and 500 held-out words (ranks 200k–300k) per language. It adds the default exceptions (en, ru) and 15–20 hand words per language. A word gives a keep row and, per other language, a wrong-layout row labelled with the intended language. The wrong-layout row is skipped when the reading equals the word, or when a letter needs Option. `tests/eval.rs` (`pairs`) counts words of 3+ letters. Early switches are probed on every prefix of 3+ letters, with no previous word and with one: `ok` switches to the intended layout, `bad` to any other layout or on a keep row.
 
-| file | rows | exp_sw | precision | recall | early false | pair_mode |
+`pair_mode` in detect.rs is set from both tables: `Auto` only at precision >= 0.995 and recall >= 0.95 with two languages and next to each third one, with no bad early switch for the pair alone and at most 0.5% of early switches next to a third (`MULTI_EARLY_BAD`). The test fails otherwise.
+
+Two active languages, measured ungated:
+
+| file | rows | exp_sw | precision | recall | early ok/bad | pair_mode |
 |---|---:|---:|---:|---:|---:|---|
-| eval.tsv (en/ru) | — | — | 1.0000 | 0.9797 | 0 | Auto |
-| eval-en-uk | 6 351 | 3 014 | 0.9990 | 0.9595 | 0 | Auto |
-| eval-en-be | 6 347 | 3 008 | 1.0000 | 0.9711 | 0 | Auto |
-| eval-en-kk | 6 353 | 3 019 | 0.9980 | 0.6668 | 0 | ManualOnly |
-| eval-en-de | 4 069 | 725 | 0.9960 | 0.6952 | 0 | ManualOnly |
-| eval-en-pl | 3 336 | 0 | 1.0000 | — | 0 | ManualOnly |
-| eval-ru-uk | 3 982 | 757 | 0.9980 | 0.6631 | 0 | ManualOnly |
-| eval-ru-be | 4 718 | 1 420 | 1.0000 | 0.7085 | 0 | ManualOnly |
-| eval-ru-kk | 4 193 | 986 | 0.8889 | 0.0243 | 0 | ManualOnly |
-| eval-ru-de | 6 235 | 3 024 | 1.0000 | 0.9821 | 0 | Auto |
-| eval-ru-pl | 5 639 | 2 426 | 0.9996 | 0.9819 | 0 | Auto |
-| eval-multi-en-ru-uk | 11 878 | 6 032 | 0.9985 | 0.6716 | 0 | — |
+| eval.tsv (en/ru) | 3 134 | 1 279 | 1.0000 | 0.9797 | 787/0 | Auto |
+| eval-en-uk | 6 351 | 3 014 | 0.9990 | 0.9595 | 3 804/0 | Auto |
+| eval-en-be | 6 347 | 3 008 | 1.0000 | 0.9711 | 3 784/0 | Auto |
+| eval-en-kk | 6 353 | 3 019 | 0.9990 | 0.6668 | 3 002/0 | ManualOnly |
+| eval-en-de | 4 069 | 725 | 0.9960 | 0.6952 | 208/0 | ManualOnly |
+| eval-en-pl | 3 336 | 0 | 1.0000 | — | 0/0 | ManualOnly |
+| eval-ru-uk | 3 982 | 757 | 0.9980 | 0.6631 | 344/0 | ManualOnly |
+| eval-ru-be | 4 718 | 1 420 | 1.0000 | 0.7085 | 758/0 | ManualOnly |
+| eval-ru-kk | 4 193 | 986 | 0.8889 | 0.0243 | 52/0 | ManualOnly |
+| eval-ru-de | 6 235 | 3 024 | 1.0000 | 0.9821 | 4 454/0 | Auto |
+| eval-ru-pl | 5 639 | 2 426 | 0.9996 | 0.9819 | 3 252/0 | Auto |
 
-- en/pl: the Polish Pro base level is the US layout, so no reading differs. Polish letters sit on Option, and there is nothing to detect. The pair is hotkey-only by construction.
+Three active languages, as the engine runs them: a `ManualOnly` partner's reading competes but never wins, and a row meant for it counts as keep. Each row runs with `Ctx::recent` naming the layout of its language (the user writes in it). Per Auto pair inside the file:
+
+| file | pair | exp_sw | precision | recall | file early ok/bad |
+|---|---|---:|---:|---:|---:|
+| eval-multi-en-ru-uk | en-ru | 3 017 | 0.9986 | 0.9735 | 6 586/7 |
+| | en-uk | 3 015 | 0.9993 | 0.9572 | |
+| eval-multi-en-ru-be | en-ru | 3 017 | 0.9990 | 0.9751 | 7 322/32 |
+| | en-be | 3 016 | 0.9986 | 0.9735 | |
+| eval-multi-en-ru-kk | en-ru | 3 017 | 0.9990 | 0.9741 | 3 639/2 |
+| eval-multi-en-ru-de | en-ru | 3 017 | 0.9983 | 0.9745 | 7 377/7 |
+| | ru-de | 3 025 | 0.9973 | 0.9828 | |
+| eval-multi-en-ru-pl | en-ru | 3 017 | 0.9997 | 0.9745 | 6 559/0 |
+| | ru-pl | 2 369 | 0.9996 | 0.9865 | |
+
+- en/pl: the Polish Pro base level is the US layout, so no reading differs. Polish letters sit on Option, and there is nothing to detect. The pair is hotkey-only by construction. Option+F types `ń` like Option+N on Polish Pro (checked with `dump_layouts`).
 - en/kk: English words typed on the Kazakh layout read as plausible Kazakh. The Kazakh model is built from a small corpus that is full of Russian loanwords. ru/kk: the Russian letters sit on the same keys in both layouts. Only Kazakh-specific letters differ, and they land on the RU digit row.
 - en/de: QWERTZ differs from QWERTY only on y/z and punctuation, so few readings differ and most are not words.
 - ru/uk and ru/be: most readings differ by one letter (`ы`/`і`), and both are plausible.
-- Multi en/ru/uk: a `ManualOnly` partner's reading competes in `decide` but never wins. The engine does not early-switch while a `ManualOnly` partner of the typed layout is active. Labels meant for a `ManualOnly` partner count as keep. Recall is low because an English word typed on RU or UK often reads the same in both (`ghbdtn`: `привет`). With no previous-word context, the `MULTI_MARGIN` tie keeps it. The previous word's language breaks the tie in the engine (`ctx.prev`). `MULTI_MARGIN` 0.4/0.2/0.0 gives precision 0.9961/0.9916/0.8952, so it stays at 0.8.
-- `decide` p99 with every other active language as a candidate, over `eval.tsv`, release build: 26.8 µs (en, ru), 53.6 µs (+uk), 62.5 µs (+de). The assertion is <= 100 µs.
+- Same text in two layouts (`ghbdtn` reads `привет` in RU and UK) is one candidate in `decide`. Its layout: `ctx.prev`, else the layout of that script typed in last (`Ctx::recent`, kept by the engine), else an Auto partner of the typed layout, else the best score. By score alone RU won 569 of 572 Ukrainian words, and the user was then stuck in a `ManualOnly` pair. Two different texts within `MULTI_MARGIN` (`правилами` in RU, `правіламі` in BE) go to `ctx.prev`, else to the layout in `Ctx::recent`, else keep. Before this, recall of en/ru with a third layout was 0.65–0.83 (review T31B–36).
+- `decide_prefix` does not merge: an early switch whose reading another layout shares (`прив` in RU and UK) waits for the word's end unless `ctx.prev` or `Ctx::recent` names that layout. Without that, en/ru/uk had 160 bad early switches instead of 7.
+- The engine early-switches next to a `ManualOnly` partner too; only the result is filtered to Auto pairs, as at the word boundary.
+- A typed dictionary word whose letters read as punctuation in the other layout is kept: `беру` (`,the`), `бег` (`,tu`), `бюя` (`,.z`), `бук` (`,er`), `жжёшь` (`;;\im`). They are hand keep rows in `eval.tsv`. A non-word keeps switching: `Эцрфе` is `"What`, `хзфслфпуъ` is `[package]`.
+- Automatic language choice (macOS, empty `languages`): from the current layout's language, every installed language that is an Auto pair with all chosen so far, so usually en+ru (en+uk for a Ukrainian current layout). `ManualOnly` languages are only added in Settings. Windows still takes every supported language (`crates/win/src/layouts.rs`).
+- `decide` p99 after a warm-up pass, every other active language as a candidate, over `eval.tsv`, release build: 26.5 µs (one candidate, `eval`), 27.1 µs (en, ru), 53.2 µs (+uk), 63.0 µs (+de). Both are asserted <= 100 µs; before the warm-up the first rows timed page faults (125.96 µs).
 
 ## Assertions
 

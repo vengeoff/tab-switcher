@@ -58,21 +58,22 @@ You type in the wrong layout and press Space. Tab Switcher erases `ghbdtn`, type
 
 ## Languages
 
-Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Up to four can be active at once, one layout per language. Layout variants such as ABC, US, Russian and Russian PC are read from the layouts installed on your machine.
+Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Up to four can be active at once, one layout per language. Layout variants such as ABC, US, Russian and Russian PC are read from the layouts installed on your machine. On macOS it takes by default the language of the current layout and its automatic partners, usually English and Russian; hotkey-only languages are turned on by hand in Settings.
 
 Pairs with different scripts (Cyrillic and Latin) give clear junk when typed in the wrong layout, so they can switch automatically. When two languages share a script or most of their words, a mistake is hard to tell from a real word: such pairs work by hotkey only (double Shift), and they never switch on their own. Each pair gets its mode from its own evaluation run, and a pair that misses the quality bar ships as hotkey only.
 
 | Pair | Mode |
 |---|---|
 | English ↔ Russian | Automatic |
-| English ↔ Ukrainian | TODO(pairs) |
-| English ↔ Belarusian | TODO(pairs) |
-| English ↔ Kazakh | TODO(pairs) |
-| English ↔ German | TODO(pairs) |
-| English ↔ Polish | TODO(pairs) |
-| Russian ↔ Ukrainian | TODO(pairs) |
-| Russian ↔ German | TODO(pairs) |
-| Russian ↔ Polish | TODO(pairs) |
+| English ↔ Ukrainian | Automatic |
+| English ↔ Belarusian | Automatic |
+| English ↔ Kazakh | Hotkey only |
+| English ↔ German | Hotkey only |
+| English ↔ Polish | Hotkey only |
+| Russian ↔ Ukrainian | Hotkey only |
+| Russian ↔ German | Automatic |
+| Russian ↔ Polish | Automatic |
+| Any other pair | Hotkey only |
 
 ## Accuracy and speed
 
@@ -90,7 +91,7 @@ Measured on the evaluation sets in this repository, Russian and English, release
 | Memory, macOS app with the core running | about 28 MB (estimate) |
 | Idle CPU | 0.0% |
 
-Per-pair numbers for the new languages: TODO(pairs). Windows has not been measured yet.
+Per-pair precision and recall, with two and with three active languages: [docs/eval.md](docs/eval.md#per-pair). Windows has not been measured yet.
 
 ## Compared with Punto Switcher and Caramba Switcher
 

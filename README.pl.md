@@ -60,21 +60,22 @@ Piszesz w złym układzie i naciskasz spację. Tab Switcher usuwa `ghbdtn`, wpis
 
 ## Języki
 
-Rosyjski, angielski, ukraiński, białoruski, kazachski, niemiecki i polski. Jednocześnie aktywnych może być do czterech, po jednym układzie na język. Warianty układów, np. ABC, US, Russian i Russian PC, są odczytywane z układów zainstalowanych na komputerze.
+Rosyjski, angielski, ukraiński, białoruski, kazachski, niemiecki i polski. Jednocześnie aktywnych może być do czterech, po jednym układzie na język. Warianty układów, np. ABC, US, Russian i Russian PC, są odczytywane z układów zainstalowanych na komputerze. Na macOS domyślnie włączony jest język bieżącego układu i jego automatyczni partnerzy, zwykle angielski i rosyjski; języki obsługiwane tylko skrótem włącza się ręcznie w ustawieniach.
 
 Pary z różnymi pismami (cyrylica i łacinka) dają w złym układzie wyraźne bzdury, dlatego mogą przełączać się automatycznie. Gdy dwa języki mają to samo pismo lub większość wspólnych słów, pomyłkę trudno odróżnić od prawdziwego słowa: takie pary działają tylko skrótem (podwójny Shift) i nigdy nie przełączają się same. Tryb każdej pary wynika z jej własnego przebiegu ewaluacji, a para, która nie spełnia progu jakości, trafia z samym skrótem.
 
 | Para | Tryb |
 |---|---|
 | Angielski ↔ rosyjski | Automatycznie |
-| Angielski ↔ ukraiński | TODO(pairs) |
-| Angielski ↔ białoruski | TODO(pairs) |
-| Angielski ↔ kazachski | TODO(pairs) |
-| Angielski ↔ niemiecki | TODO(pairs) |
-| Angielski ↔ polski | TODO(pairs) |
-| Rosyjski ↔ ukraiński | TODO(pairs) |
-| Rosyjski ↔ niemiecki | TODO(pairs) |
-| Rosyjski ↔ polski | TODO(pairs) |
+| Angielski ↔ ukraiński | Automatycznie |
+| Angielski ↔ białoruski | Automatycznie |
+| Angielski ↔ kazachski | Tylko skrótem |
+| Angielski ↔ niemiecki | Tylko skrótem |
+| Angielski ↔ polski | Tylko skrótem |
+| Rosyjski ↔ ukraiński | Tylko skrótem |
+| Rosyjski ↔ niemiecki | Automatycznie |
+| Rosyjski ↔ polski | Automatycznie |
+| Każda inna para | Tylko skrótem |
 
 ## Dokładność i szybkość
 
@@ -92,7 +93,7 @@ Zmierzono na zbiorach ewaluacyjnych z tego repozytorium, rosyjski i angielski, k
 | Pamięć, aplikacja macOS z działającym rdzeniem | około 28 MB (szacunek) |
 | Obciążenie CPU w spoczynku | 0,0% |
 
-Wyniki dla poszczególnych par nowych języków: TODO(pairs). Windows jeszcze nie został zmierzony.
+Precyzja i czułość (recall) dla każdej pary, przy dwóch i przy trzech aktywnych językach: [docs/eval.md](docs/eval.md#per-pair). Windows jeszcze nie został zmierzony.
 
 ## Porównanie z Punto Switcher i Caramba Switcher
 

@@ -1,4 +1,4 @@
-use crate::layout::{KeyMap, Lang, Script};
+use crate::layout::{KeyMap, Lang, MAX_LANGS, Script};
 use fst::{Automaton, IntoStreamer, Streamer};
 
 /// (dict, trigrams) of a language, embedded. Only the pages of a loaded model are ever read:
@@ -178,6 +178,9 @@ pub struct Ctx {
     pub prev: Option<Lang>,
     /// Stricter switching for the app (Task 27).
     pub strict: bool,
+    /// Layout used last per `Script` (by `Script as usize`): picks among layouts that read the
+    /// same text (`привет` in RU and UK) or nearly as well (`decide`).
+    pub recent: [Option<Lang>; 2],
 }
 
 /// Whether a pair of layouts switches on its own or only by the hotkey.
@@ -230,6 +233,26 @@ fn ctx_prior(ctx: Ctx, other_lang: Lang) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Of layouts that read the same text: `ctx.prev`, else the layout of that script used last,
+/// else an Auto partner of `typed_lang`, else the best score. By score alone RU wins a
+/// Ukrainian word and EN a German one, and the next word is then stuck in a ManualOnly pair.
+fn pick_layout<'a>(
+    group: impl Iterator<Item = &'a (Lang, &'a str, f32)> + Clone,
+    typed_lang: Lang,
+    ctx: Ctx,
+) -> Option<Lang> {
+    let find = |f: &dyn Fn(Lang) -> bool| group.clone().find(|c| f(c.0)).map(|c| c.0);
+    find(&|l| ctx.prev == Some(l))
+        .or_else(|| find(&|l| ctx.recent[l.script() as usize] == Some(l)))
+        .or_else(|| find(&|l| pair_mode(typed_lang, l) == PairMode::Auto))
+        .or_else(|| {
+            group
+                .clone()
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|c| c.0)
+        })
 }
 
 /// Lowercase, strip outer non-letters; false when a non-letter other than `-` (and `'` where
@@ -403,8 +426,10 @@ impl Detector {
 
     /// None = keep; Some(l) = switch to layout `l`. `cands`: the same keys read in the other
     /// layouts. Every reading that would win against `typed` alone (`decide_pair`) is a
-    /// candidate; a reading equal to `typed` never is. One candidate wins outright; of several,
-    /// the best `score` wins by MULTI_MARGIN, else `ctx.prev` if it is one of them, else keep.
+    /// candidate; a reading equal to `typed` never is. One candidate wins outright. Layouts that
+    /// read the same text are one candidate (`pick_layout`); of several texts, the best `score`
+    /// wins by MULTI_MARGIN, else `ctx.prev` or else the layout in `ctx.recent` if it is one of
+    /// them (`правилами` in RU and `правіламі` in BE), else keep.
     pub fn decide(
         &self,
         typed: &str,
@@ -414,7 +439,8 @@ impl Detector {
         app: &str,
         ctx: Ctx,
     ) -> Option<Lang> {
-        let (mut best, mut second, mut n, mut prev_ok) = (None, f32::NEG_INFINITY, 0, false);
+        let mut sw = [(Lang::En, "", 0.0); MAX_LANGS];
+        let mut k = 0;
         for &(l, o) in cands {
             if o == typed
                 || self.decide_pair(typed, typed_lang, o, l, ev, app, ctx) != Decision::Switch
@@ -424,24 +450,35 @@ impl Detector {
             if cands.len() == 1 {
                 return Some(l);
             }
+            sw[k] = (l, o, self.score(o, l));
+            k += 1;
+        }
+        let sw = &sw[..k];
+        let (mut best, mut second, mut n) = (None, f32::NEG_INFINITY, 0);
+        for (i, &(_, o, _)) in sw.iter().enumerate() {
+            if sw[..i].iter().any(|c| c.1 == o) {
+                continue;
+            }
             n += 1;
-            prev_ok |= ctx.prev == Some(l);
-            let s = self.score(o, l);
+            let s = sw
+                .iter()
+                .filter(|c| c.1 == o)
+                .fold(f32::NEG_INFINITY, |m, c| m.max(c.2));
             match best {
                 Some((_, b)) if b >= s => second = second.max(s),
                 _ => {
                     second = best.map_or(second, |(_, b)| b);
-                    best = Some((l, s));
+                    best = Some((o, s));
                 }
             }
         }
-        let (l, b) = best?;
+        let (o, b) = best?;
         if n == 1 || b - second > MULTI_MARGIN {
-            Some(l)
-        } else if prev_ok {
-            ctx.prev
+            pick_layout(sw.iter().filter(|c| c.1 == o), typed_lang, ctx)
         } else {
-            None
+            let named = |f: &dyn Fn(Lang) -> bool| sw.iter().find(|c| f(c.0)).map(|c| c.0);
+            named(&|l| ctx.prev == Some(l))
+                .or_else(|| named(&|l| ctx.recent[l.script() as usize] == Some(l)))
         }
     }
 
@@ -517,9 +554,14 @@ impl Detector {
                     || (o_top(om.top_tiny) && rarer(FREQ_RATIO_TINY)));
             return if switch { Switch } else { Keep };
         }
-        // A dictionary word that explains every typed letter is kept unless the other is far more frequent.
+        // A dictionary word that explains every typed letter is kept unless the other is far more
+        // frequent; always if some of its letters read as punctuation there (`беру` is `,the`).
         if t_count.is_some() && tn >= on {
-            return if rarer(FREQ_RATIO) { Switch } else { Keep };
+            return if tn == on && rarer(FREQ_RATIO) {
+                Switch
+            } else {
+                Keep
+            };
         }
         // Brackets or quotes around a typed dictionary word are letters in the other layout
         // (`["derive"]` reads `хЭвукшмуЭъ`): only a dictionary word there wins.
@@ -637,9 +679,14 @@ impl Detector {
             o != typed && letters(o, l).is_some_and(|o| om.has_prefix(&o, om.top_prefix))
         };
         let mut sw = cands.iter().filter(|&&(l, o)| starts_word(l, o));
-        let first = sw.next()?.0;
+        let &(first, text) = sw.next()?;
         if sw.next().is_none() {
-            return Some(first);
+            // Another layout reads the same text (`прив` in RU and UK) but starts no frequent word
+            // there: only a layout the context names, else wait for the word to end.
+            let same = cands.iter().any(|&(l, o)| l != first && o == text);
+            let named =
+                ctx.prev == Some(first) || ctx.recent[first.script() as usize] == Some(first);
+            return (!same || named).then_some(first);
         }
         ctx.prev
             .filter(|&p| cands.iter().any(|&(l, o)| l == p && starts_word(l, o)))
@@ -769,7 +816,7 @@ mod tests {
             for prev in [None, Some(flip(l))] {
                 let ctx = Ctx {
                     prev,
-                    strict: false,
+                    ..Ctx::default()
                 };
                 assert_eq!(
                     det.decide(w, l, &[(flip(l), &o)], &NoEv, "", ctx),
@@ -1056,7 +1103,7 @@ mod tests {
         let p = |prev| {
             let ctx = Ctx {
                 prev,
-                strict: false,
+                ..Ctx::default()
             };
             D.decide_prefix("цуул", Ru, &[(En, "week")], &NoEv, ctx)
         };
@@ -1071,8 +1118,8 @@ mod tests {
                 &[(Ru, "прив")],
                 &NoEv,
                 Ctx {
-                    prev: None,
-                    strict: true
+                    strict: true,
+                    ..Ctx::default()
                 }
             ),
             None
@@ -1080,13 +1127,13 @@ mod tests {
     }
 
     #[test]
-    fn several_candidates_tie_keeps_unless_context_picks() {
+    fn same_text_is_one_candidate_and_context_picks_the_layout() {
         let km = KeyMap::en_ru_xx();
         let det = Detector::embedded(&[En, Ru, Xx]);
         let (ru, xx) = (km.convert("ghbdtn", En, Ru), km.convert("ghbdtn", En, Xx));
         assert_eq!((ru.as_str(), xx.as_str()), ("привет", "привет"));
         let cands = [(Ru, ru.as_str()), (Xx, xx.as_str())];
-        let decide = |prev| {
+        let decide = |prev, recent| {
             det.decide(
                 "ghbdtn",
                 En,
@@ -1095,14 +1142,17 @@ mod tests {
                 "",
                 Ctx {
                     prev,
-                    strict: false,
+                    recent: [None, recent],
+                    ..Ctx::default()
                 },
             )
         };
-        assert_eq!(decide(None), None);
-        assert_eq!(decide(Some(Xx)), Some(Xx));
-        assert_eq!(decide(Some(Ru)), Some(Ru));
-        assert_eq!(decide(Some(En)), None);
+        // ctx.prev, then the Cyrillic layout used last, then the Auto partner of EN.
+        assert_eq!(decide(None, None), Some(Ru));
+        assert_eq!(decide(Some(En), None), Some(Ru));
+        assert_eq!(decide(None, Some(Xx)), Some(Xx));
+        assert_eq!(decide(Some(Xx), Some(Ru)), Some(Xx));
+        assert_eq!(decide(Some(Ru), Some(Xx)), Some(Ru));
         let prefix = |prev| {
             det.decide_prefix(
                 "ghbd",
@@ -1111,13 +1161,32 @@ mod tests {
                 &NoEv,
                 Ctx {
                     prev,
-                    strict: false,
+                    ..Ctx::default()
                 },
             )
         };
         assert_eq!(prefix(None), None);
         assert_eq!(prefix(Some(Xx)), Some(Xx));
         assert_eq!(det.best_reading(&cands), Some(Ru));
+    }
+
+    #[test]
+    fn dictionary_word_whose_letters_read_as_punctuation_keeps() {
+        let km = KeyMap::mac(&[En, Ru, De, Pl]);
+        for (w, to, r) in [
+            ("беру", En, ",the"),
+            ("бег", Pl, ",tu"),
+            ("бюя", Pl, ",.z"),
+            ("бук", De, ",er"),
+            ("жжёшь", Pl, ";;\\im"),
+        ] {
+            assert_eq!(km.convert(w, Ru, to), r);
+            assert_eq!(
+                D.decide_pair(w, Ru, r, to, &NoEv, "", Ctx::default()),
+                Keep,
+                "{w}"
+            );
+        }
     }
 
     #[test]

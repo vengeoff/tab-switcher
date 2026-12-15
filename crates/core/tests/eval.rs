@@ -22,6 +22,10 @@ impl Evidence for Defaults {
     }
 }
 
+/// Early switches to a wrong layout per early switch allowed next to a third layout
+/// (`eval-multi-*`); a pair alone allows none.
+const MULTI_EARLY_BAD: f64 = 0.005;
+
 /// The eval pairs EN with RU.
 fn other(l: Lang) -> Lang {
     if l == Lang::En { Lang::Ru } else { Lang::En }
@@ -75,12 +79,19 @@ fn eval() {
         })
         .collect();
 
+    let decide = |lang: &Lang, typed: &&str, o: &String| {
+        det.decide(typed, *lang, &[(other(*lang), o)], &ev, "", Ctx::default())
+    };
+    // Warm-up: the first rows otherwise time page faults of the models, not decide.
+    for (lang, typed, _, _, o) in &rows {
+        decide(lang, typed, o);
+    }
     let mut ns: Vec<u128> = Vec::with_capacity(rows.len());
     let got: Vec<bool> = rows
         .iter()
         .map(|(lang, typed, _, _, o)| {
             let t = Instant::now();
-            let d = det.decide(typed, *lang, &[(other(*lang), o)], &ev, "", Ctx::default());
+            let d = decide(lang, typed, o);
             ns.push(t.elapsed().as_nanos());
             d.is_some()
         })
@@ -161,6 +172,9 @@ fn eval() {
         *ns.last().unwrap() as f64 / 1e3,
         rows.len()
     );
+    if !cfg!(debug_assertions) {
+        assert!(p99 <= 100.0, "decide p99 {p99:.2} µs");
+    }
     println!("misclassified ({}):", wrong.len());
     for w in &wrong {
         println!("  {w}");
@@ -178,7 +192,9 @@ fn eval() {
 /// `eval-multi-<a>-<b>-<c>.tsv` (`build-models gen-eval ... a:b`), over `KeyMap::mac`. Label:
 /// `keep` or the intended language; a switch to any other language is a false switch. Pair
 /// files are measured ungated, so the table backs `pair_mode`; multi files never switch to a
-/// `ManualOnly` partner, as the engine does: its reading competes but cannot win. Fails only for an `Auto` pair below the bar.
+/// `ManualOnly` partner, as the engine does: its reading competes but cannot win. A multi row
+/// runs with `Ctx::recent` naming the layout of its text (the user writes in it), and an Auto
+/// pair in it needs the same bar. Fails for an `Auto` pair below the bar or a wrong early switch.
 #[test]
 fn pairs() {
     let ev = Defaults::load();
@@ -190,8 +206,8 @@ fn pairs() {
         .collect();
     files.sort();
     println!(
-        "{:<26} {:>5} {:>6} {:>9} {:>7} {:>6}  mode",
-        "file", "rows", "exp_sw", "precision", "recall", "early"
+        "{:<26} {:>5} {:>6} {:>9} {:>7} {:>13}  mode",
+        "file", "rows", "exp_sw", "precision", "recall", "early ok/bad"
     );
     let mut failed = Vec::new();
     for f in &files {
@@ -204,10 +220,17 @@ fn pairs() {
         let km = KeyMap::mac(&langs);
         let mut det = Detector::embedded(&langs);
         det.set_keymap(km.clone());
-        let (mut t, mut early_false, mut wrong) = (Tally::default(), 0, Vec::new());
+        let (mut t, mut wrong) = (Tally::default(), Vec::new());
+        let mut by_pair: BTreeMap<(Lang, Lang), Tally> = BTreeMap::new();
+        // Early switches: to the intended layout, and any other (a keep row or a wrong layout).
+        let (mut early_ok, mut early_bad) = (0, 0);
         for line in std::fs::read_to_string(dir.join(f)).unwrap().lines() {
             let c: Vec<&str> = line.split('\t').collect();
             let (l, typed, want) = (Lang::from_code(c[0]).unwrap(), c[1], Lang::from_code(c[2]));
+            // The text is in `meant`: its layout is the one of that script used last.
+            let meant = want.unwrap_or(l);
+            let mut recent = [None; 2];
+            recent[meant.script() as usize] = Some(meant);
             // A word meant in a `ManualOnly` partner is the hotkey's job: keep is right.
             let want = want.filter(|&w| !multi || pair_mode(l, w) == PairMode::Auto);
             let readings: Vec<(Lang, String)> = langs
@@ -218,25 +241,48 @@ fn pairs() {
             let cands: Vec<(Lang, &str)> = readings.iter().map(|(o, r)| (*o, r.as_str())).collect();
             let auto = |g: &Lang| !multi || pair_mode(l, *g) == PairMode::Auto;
             let got = det
-                .decide(typed, l, &cands, &ev, "", Ctx::default())
+                .decide(
+                    typed,
+                    l,
+                    &cands,
+                    &ev,
+                    "",
+                    Ctx {
+                        recent,
+                        ..Ctx::default()
+                    },
+                )
                 .filter(auto);
             if typed.chars().count() >= 3 {
                 t.0 += (want.is_some() && got == want) as u32;
                 t.1 += (got.is_some() && got != want) as u32;
                 t.2 += want.is_some() as u32;
                 t.3 += 1;
+                // Per pair (multi files): a switch row counts for its pair, a false switch for
+                // the pair it took.
+                if let Some(to) = want.or(got) {
+                    let p = by_pair.entry((l.min(to), l.max(to))).or_default();
+                    p.0 += (want.is_some() && got == want) as u32;
+                    p.2 += want.is_some() as u32;
+                }
+                if let Some(to) = got.filter(|_| got != want) {
+                    by_pair.entry((l.min(to), l.max(to))).or_default().1 += 1;
+                }
                 if got != want {
                     wrong.push(format!("{l:?}\t{typed}\twant {want:?}, got {got:?}"));
                 }
             }
-            // The engine has no early switch next to a `ManualOnly` partner.
-            if want.is_some() || langs.iter().any(|&o| o != l && !auto(&o)) {
-                continue;
-            }
             let chars: Vec<char> = typed.chars().collect();
-            'ctx: for prev in [None, cands.first().map(|c| c.0)] {
+            // The previous word in the text's language, or for a keep row in another one.
+            let other_prev = if meant == l {
+                cands.first().map(|c| c.0)
+            } else {
+                Some(meant)
+            };
+            'ctx: for prev in [None, other_prev] {
                 let ctx = Ctx {
                     prev,
+                    recent,
                     ..Ctx::default()
                 };
                 for n in 3..chars.len() {
@@ -246,13 +292,14 @@ fn pairs() {
                         .map(|&(o, _)| (o, km.convert(&tp, l, o)))
                         .collect();
                     let cp: Vec<(Lang, &str)> = rp.iter().map(|(o, r)| (*o, r.as_str())).collect();
-                    if det
-                        .decide_prefix(&tp, l, &cp, &ev, ctx)
-                        .filter(auto)
-                        .is_some()
-                    {
-                        early_false += 1;
-                        wrong.push(format!("{l:?}\t{tp}…\tearly switch in {typed}"));
+                    let got = det.decide_prefix(&tp, l, &cp, &ev, ctx).filter(auto);
+                    if got.is_some() {
+                        if got == want {
+                            early_ok += 1;
+                        } else {
+                            early_bad += 1;
+                            wrong.push(format!("{l:?}\t{tp}…\tearly {got:?} in {typed}"));
+                        }
                         continue 'ctx;
                     }
                 }
@@ -264,16 +311,39 @@ fn pairs() {
             format!("{:?}", pair_mode(langs[0], langs[1]))
         };
         println!(
-            "{f:<26} {:>5} {:>6} {:>9.4} {:>7.4} {early_false:>6}  {mode}",
+            "{f:<26} {:>5} {:>6} {:>9.4} {:>7.4} {:>13}  {mode}",
             t.3,
             t.2,
             t.precision(),
-            t.recall()
+            t.recall(),
+            format!("{early_ok}/{early_bad}")
         );
+        for ((a, b), p) in by_pair.iter().filter(|_| multi) {
+            let mode = pair_mode(*a, *b);
+            println!(
+                "  {:<24} {:>5} {:>6} {:>9.4} {:>7.4} {:>13}  {mode:?}",
+                format!("{}-{}", a.code(), b.code()),
+                "",
+                p.2,
+                p.precision(),
+                p.recall(),
+                ""
+            );
+            // An Auto pair keeps its bar next to a third layout.
+            if mode == PairMode::Auto && (p.precision() < 0.995 || p.recall() < 0.95) {
+                failed.push(format!("{f} {}-{}", a.code(), b.code()));
+            }
+        }
         for w in wrong.iter().take(15) {
             println!("    {w}");
         }
-        if mode == "Auto" && (t.precision() < 0.995 || t.recall() < 0.95 || early_false > 0) {
+        let early_max = if multi {
+            ((early_ok + early_bad) as f64 * MULTI_EARLY_BAD) as u32
+        } else {
+            0
+        };
+        if (mode == "Auto" && (t.precision() < 0.995 || t.recall() < 0.95)) || early_bad > early_max
+        {
             failed.push(f.clone());
         }
     }

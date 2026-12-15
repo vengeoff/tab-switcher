@@ -698,6 +698,7 @@ const PL_MAC: &[Row] = &[
 const PL_MAC_ALT: &[Row] = &[
     (0, 'ą', 'Ą'),
     (1, 'ś', 'Ś'),
+    // As dumped: Option+F types ń too (Option+N is the documented key), Shift+Option+F ž.
     (3, 'ń', 'ž'),
     (6, 'ż', 'Ż'),
     (7, 'ź', 'Ź'),

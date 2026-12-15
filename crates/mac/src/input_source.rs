@@ -7,6 +7,7 @@ use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use std::ffi::c_void;
+use tabswitcher_core::detect::{PairMode, pair_mode};
 use tabswitcher_core::layout::{KeyMap, Lang, Row};
 use tabswitcher_core::settings::{MAX_LANGUAGES, Settings};
 
@@ -159,10 +160,32 @@ pub fn enabled_layouts() -> Vec<(String, String, Lang)> {
         .collect()
 }
 
+/// Languages chosen automatically: from the current layout's language (else each installed one
+/// in turn), every installed language that is an Auto pair with all chosen so far. A
+/// `ManualOnly` partner (UK next to RU) would cut recall of the pairs around it: it is only
+/// added by hand. None if no two installed languages are an Auto pair.
+fn auto_choice(cur: Option<Lang>, installed: &[Lang]) -> Option<Vec<Lang>> {
+    cur.iter()
+        .chain(installed)
+        .map(|&start| {
+            let mut set = vec![start];
+            for &l in installed {
+                if set.len() < MAX_LANGUAGES
+                    && set.iter().all(|&m| pair_mode(l, m) == PairMode::Auto)
+                {
+                    set.push(l);
+                }
+            }
+            set.sort();
+            set
+        })
+        .find(|s| s.len() >= 2)
+}
+
 impl Sources {
     /// Per language: the layout chosen in `settings.layouts`, else the current layout, else a
     /// preferred one (ABC/US for EN), else the first enabled one. Languages: `settings.languages`,
-    /// else (auto) every language with a layout, at most `MAX_LANGUAGES`. A chosen layout or
+    /// else `auto_choice` (typically EN+RU). A chosen layout or
     /// language that is no longer enabled is a warning, not an error; fewer than two chosen
     /// languages left falls back to auto. Needs two languages.
     pub fn find(settings: &Settings) -> Result<(Sources, Vec<String>), String> {
@@ -218,7 +241,14 @@ impl Sources {
                 warnings
                     .push("fewer than two chosen languages have a layout: automatic choice".into());
             }
-            found = collect(Lang::ALL);
+            let installed: Vec<Lang> = Lang::ALL
+                .iter()
+                .copied()
+                .filter(|&l| pick(l).is_some())
+                .collect();
+            let cur_lang = layouts.iter().find(|x| x.0 == cur).map(|x| x.2);
+            // No two layouts switch on their own: all of them for the hotkey.
+            found = collect(&auto_choice(cur_lang, &installed).unwrap_or(installed));
         }
         if found.len() < 2 {
             return Err(
@@ -323,6 +353,18 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_choice_takes_auto_pairs_from_the_current_layout() {
+        use Lang::*;
+        let all = [En, Ru, Uk, Be, Kk, De, Pl];
+        assert_eq!(auto_choice(Some(En), &all), Some(vec![En, Ru]));
+        assert_eq!(auto_choice(None, &all), Some(vec![En, Ru]));
+        assert_eq!(auto_choice(Some(Uk), &[En, Ru, Uk]), Some(vec![En, Uk]));
+        assert_eq!(auto_choice(Some(De), &[En, Ru, De, Pl]), Some(vec![Ru, De]));
+        assert_eq!(auto_choice(Some(Kk), &[En, Ru, Kk]), Some(vec![En, Ru]));
+        assert_eq!(auto_choice(Some(En), &[En, Kk]), None);
+    }
 
     /// Live system: needs ABC/US and Russian/RussianWin enabled. Compares with the core fixtures.
     #[test]

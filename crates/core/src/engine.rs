@@ -102,8 +102,12 @@ fn sets_ctx(form: &str) -> bool {
     form.chars().count() >= CTX_MIN
 }
 
-fn ctx(prev: Option<Lang>, strict: bool) -> Ctx {
-    Ctx { prev, strict }
+fn ctx(prev: Option<Lang>, recent: [Option<Lang>; 2], strict: bool) -> Ctx {
+    Ctx {
+        prev,
+        strict,
+        recent,
+    }
 }
 
 /// A key as pressed: (keycode, shift, caps lock, Option/AltGr).
@@ -257,6 +261,8 @@ pub struct Engine {
     /// Language of the last finished letter word in this field (kept, switched or converted):
     /// a prior for the next one. Survives Return, cleared by on_reset.
     ctx: Option<Lang>,
+    /// Layout of each `Script` typed in last (`Ctx::recent`); survives on_reset.
+    recent: [Option<Lang>; 2],
     /// Scratch buffers, one per active layout: the word read in that layout.
     readings: Vec<(Lang, String)>,
 }
@@ -295,6 +301,7 @@ impl Engine {
             token: Vec::new(),
             glue: 0,
             ctx: None,
+            recent: [None; 2],
             readings,
         }
     }
@@ -531,6 +538,7 @@ impl Engine {
         if self.cur.is_empty() {
             self.cur.clear();
             self.cur.lang = layout;
+            self.recent[layout.script() as usize] = Some(layout);
         }
         self.cur.keys.push(key);
         self.cur.typed.push(here);
@@ -541,8 +549,6 @@ impl Engine {
             && p.early_switch.unwrap_or(s.early_switch)
             && !self.cur.switched
             && self.cur.len() > 3
-            // A word of a `ManualOnly` partner (`інте` on the RU layout) reads as garbage here.
-            && self.keymap.langs().iter().all(|&o| o == self.cur.lang || auto(self.cur.lang, o))
         {
             fill(&self.keymap, &self.cur, &mut self.readings);
             let (c, n) = cands(&self.cur, &self.readings);
@@ -552,9 +558,9 @@ impl Engine {
                     self.cur.lang,
                     &c[..n],
                     &*self.user,
-                    ctx(self.ctx, p.strict),
+                    ctx(self.ctx, self.recent, p.strict),
                 )
-                .filter(|&l| token_ok(self.glue, l))
+                .filter(|&l| token_ok(self.glue, l) && auto(self.cur.lang, l))
         } else {
             None
         };
@@ -631,7 +637,7 @@ impl Engine {
                     &c[..n],
                     &*self.user,
                     app,
-                    ctx(self.ctx, p.strict),
+                    ctx(self.ctx, self.recent, p.strict),
                 )
                 .filter(|&l| token_ok(self.glue, l) && auto(w.lang, l))
         } else {
@@ -677,7 +683,7 @@ impl Engine {
                     &c[..n],
                     &*self.user,
                     app,
-                    ctx(self.ctx, p.strict),
+                    ctx(self.ctx, self.recent, p.strict),
                 )
                 .filter(|&l| auto(w.lang, l));
             (here, hint.map_or(Action::None, Action::Hint))
@@ -1476,28 +1482,49 @@ mod tests {
     }
 
     #[test]
-    fn three_layouts_tie_keeps_then_convert_cycles() {
+    fn three_layouts_same_reading_picks_the_layout_then_convert_cycles() {
         let km = KeyMap::en_ru_xx();
-        let settings = Settings {
+        let settings = |auto_switch| Settings {
             early_switch: false,
+            auto_switch,
             ..Settings::default()
         };
         let det = Detector::embedded(&[En, Ru, Xx]);
-        let mut e = Engine::new(KeyMap::en_ru_xx(), det, settings, Box::new(Stub::default()));
-        for c in "ghbdtn ".chars() {
+        let mut e = Engine::new(
+            KeyMap::en_ru_xx(),
+            det,
+            settings(true),
+            Box::new(Stub::default()),
+        );
+        let key = |l, c| {
             let (keycode, shift) = if c == ' ' {
                 (49, false)
             } else {
-                km.key_for(En, c).unwrap()
+                km.key_for(l, c).unwrap()
             };
-            let k = KeyInput {
+            KeyInput {
                 keycode,
                 shift,
                 ..KeyInput::default()
-            };
-            // RU and its copy read `привет` alike: no auto switch.
-            assert_eq!(e.on_key(k, En, APP), Action::None);
-        }
+            }
+        };
+        let typ = |e: &mut Engine| {
+            let mut last = Action::None;
+            for c in "ghbdtn ".chars() {
+                last = e.on_key(key(En, c), En, APP);
+            }
+            last
+        };
+        // RU and its copy read `привет` alike: the Auto partner of EN, then the one typed in last.
+        assert_eq!(typ(&mut e), rep(6, "привет", Some(Ru), true));
+        e.on_reset();
+        e.on_key(key(Xx, 'д'), Xx, APP);
+        e.on_reset();
+        // XX, typed in last, wins; EN-XX is hotkey only.
+        assert_eq!(typ(&mut e), Action::None);
+        e.on_reset();
+        e.set_settings(settings(false));
+        assert_eq!(typ(&mut e), Action::None);
         assert_eq!(e.on_convert_last(En), rep(7, "привет ", Some(Ru), false));
         assert_eq!(e.on_convert_last(Ru), rep(7, "привет ", Some(Xx), false));
         assert_eq!(e.on_convert_last(Xx), rep(7, "ghbdtn ", Some(En), false));
