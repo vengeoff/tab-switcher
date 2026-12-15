@@ -1,5 +1,6 @@
 # Deploys site/ to GitHub Pages, together with the latest release's appcast.xml (Sparkle
-# reads it from the site). Runs on site changes in main, by hand, and from release.yml.
+# reads it from the site) and latest.json (the Windows updater's feed). Runs on site changes
+# in main, by hand, and from release.yml.
 name: pages
 on:
   push:
@@ -40,6 +41,8 @@ jobs:
           # No release yet, or a release built without the updater: the site goes out without it.
           gh release download --repo "$GITHUB_REPOSITORY" --pattern appcast.xml --dir build \
             || echo "::notice::No appcast.xml in the latest release"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir build \
+            || echo "::notice::No latest.json (Windows updater feed) in the latest release"
           # The site's links use placeholders so a fork or a renamed repo deploys unchanged.
           find build -type f \( -name '*.html' -o -name '*.txt' -o -name '*.xml' \) \
             -exec sed -i -e "s/__OWNER__/$OWNER/g" -e "s/__REPO__/$REPO/g" {} +

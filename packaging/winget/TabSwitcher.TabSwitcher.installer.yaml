@@ -1,0 +1,17 @@
+# Template: .github/workflows/release.yml fills in the double-underscore placeholders, drops
+# these comment lines and prints the result. See docs/RELEASING.md (winget).
+PackageIdentifier: TabSwitcher.TabSwitcher
+PackageVersion: __VERSION__
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+MinimumOSVersion: 10.0.17763.0
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/__OWNER__/__REPO__/releases/download/v__VERSION__/TabSwitcher-__VERSION__-x64-setup.exe
+    InstallerSha256: __X64_SHA256__
+  - Architecture: arm64
+    InstallerUrl: https://github.com/__OWNER__/__REPO__/releases/download/v__VERSION__/TabSwitcher-__VERSION__-arm64-setup.exe
+    InstallerSha256: __ARM64_SHA256__
+ManifestType: installer
+ManifestVersion: 1.10.0

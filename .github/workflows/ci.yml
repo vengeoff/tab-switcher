@@ -20,4 +20,6 @@ jobs:
       - run: rustup target add aarch64-pc-windows-msvc
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo check --target aarch64-pc-windows-msvc -p tabswitcher-win
+      - run: cargo check --target aarch64-pc-windows-msvc -p tabswitcher-win -p tabswitcher-win-app
+      # Release builds compile the updater in when its signing key exists.
+      - run: cargo check -p tabswitcher-win-app --features updater

@@ -1,0 +1,19 @@
+# Template: .github/workflows/release.yml fills in the double-underscore placeholders, drops
+# these comment lines and prints the result. See docs/RELEASING.md (winget).
+PackageIdentifier: TabSwitcher.TabSwitcher
+PackageVersion: __VERSION__
+PackageLocale: en-US
+Publisher: Tab Switcher
+PublisherUrl: https://github.com/__OWNER__
+PackageName: Tab Switcher
+PackageUrl: https://__OWNER__.github.io/__REPO__/
+License: MIT
+LicenseUrl: https://github.com/__OWNER__/__REPO__/blob/main/LICENSE
+ShortDescription: Fixes text typed in the wrong keyboard layout.
+Tags:
+  - keyboard
+  - keyboard-layout
+  - punto-switcher
+ReleaseNotesUrl: https://github.com/__OWNER__/__REPO__/releases/tag/v__VERSION__
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

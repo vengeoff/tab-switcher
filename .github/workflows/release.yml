@@ -215,9 +215,149 @@ jobs:
         if: always()
         run: if [ -n "$KEYCHAIN" ]; then security delete-keychain "$KEYCHAIN" || true; fi
 
-  # One deploy path for the site: the same workflow that runs on site changes.
-  pages:
+  # Unsigned beta unless SignPath is configured. Runs after `release`, which creates the
+  # GitHub Release, and adds its installers to it.
+  windows:
     needs: release
+    runs-on: windows-2025
+    permissions:
+      contents: write # upload to the GitHub Release
+      actions: read # SignPath reads the unsigned artifact
+    env:
+      TAG: ${{ github.ref_name }}
+      OWNER: ${{ github.repository_owner }}
+      REPO_NAME: ${{ github.event.repository.name }}
+      TAURI_CLI: "@tauri-apps/cli@2.13.1"
+      TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        run: |
+          VERSION=${TAG#v}
+          {
+            echo "VERSION=$VERSION"
+            echo "X64=TabSwitcher-$VERSION-x64-setup.exe"
+            echo "ARM64=TabSwitcher-$VERSION-arm64-setup.exe"
+          } >> "$GITHUB_ENV"
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+
+      - name: Build
+        run: |
+          # The updater is compiled in only when its feed can be signed; otherwise the app has
+          # no updater code and never touches the network.
+          config=$(jq -n --arg v "$VERSION" '{version: $v}')
+          features=()
+          if [ -n "$TAURI_UPDATER_PUBLIC_KEY" ] && [ "$HAS_UPDATER_KEY" = true ]; then
+            config=$(jq --arg key "$TAURI_UPDATER_PUBLIC_KEY" \
+              --arg url "https://$OWNER.github.io/$REPO_NAME/latest.json" \
+              '.plugins.updater = {pubkey: $key, endpoints: [$url], windows: {installMode: "passive"}}' <<< "$config")
+            features=(--features updater)
+            echo "UPDATER=true" >> "$GITHUB_ENV"
+          else
+            echo "UPDATER=false" >> "$GITHUB_ENV"
+            echo "::warning::TAURI_UPDATER_PUBLIC_KEY or TAURI_SIGNING_PRIVATE_KEY is not set: this build has no updater"
+          fi
+          echo "$config" > "$RUNNER_TEMP/tauri.json"
+          mkdir dist
+          cd app-win/src-tauri
+          for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            npx --yes "$TAURI_CLI" build --ci --target "$t" --bundles nsis \
+              --config "$RUNNER_TEMP/tauri.json" "${features[@]}"
+          done
+          cd ../..
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "dist/$X64"
+          cp target/aarch64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "dist/$ARM64"
+          ls -l dist
+
+      - name: Upload unsigned installers
+        id: unsigned
+        if: env.HAS_SIGNPATH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: dist/*.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          connector-url: https://githubactions.connector.signpath.io
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+
+      - name: Checksums
+        run: |
+          echo "SIGNED=$HAS_SIGNPATH" >> "$GITHUB_ENV"
+          cd dist
+          for f in "$X64" "$ARM64"; do sha256sum "$f" > "$f.sha256"; done
+          cat ./*.sha256
+
+      # Signs the final installers (after SignPath, which changes their bytes).
+      - name: Updater feed
+        if: env.UPDATER == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for f in "$X64" "$ARM64"; do npx --yes "$TAURI_CLI" signer sign "dist/$f"; done
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            --arg x64 "$base/$X64" --rawfile x64sig "dist/$X64.sig" \
+            --arg arm "$base/$ARM64" --rawfile armsig "dist/$ARM64.sig" \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {
+              "windows-x86_64": {url: $x64, signature: $x64sig},
+              "windows-aarch64": {url: $arm, signature: $armsig}}}' > dist/latest.json
+          cat dist/latest.json
+
+      - name: Upload to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=("dist/$X64" "dist/$X64.sha256" "dist/$ARM64" "dist/$ARM64.sha256")
+          # pages.yml publishes the latest release's latest.json on the site.
+          if [ -f dist/latest.json ]; then assets+=(dist/latest.json); fi
+          gh release upload "$TAG" "${assets[@]}" --clobber
+          note=$'\n\n### Windows (beta)\n\nWindows 10 and 11, x64 and ARM64: `'"$X64"'` or `'"$ARM64"'`.'
+          if [ "$SIGNED" != true ]; then
+            note+=$'\n\n**Unsigned beta.** SmartScreen warns on the first run: click **More info → Run anyway** (по-русски: **Подробнее → Выполнить в любом случае**).'
+          fi
+          body=$(gh release view "$TAG" --json body --jq .body)
+          gh release edit "$TAG" --notes "$body$note"
+
+      - name: winget and Scoop manifests
+        run: |
+          x64sha=$(cut -d ' ' -f 1 "dist/$X64.sha256")
+          armsha=$(cut -d ' ' -f 1 "dist/$ARM64.sha256")
+          fill() {
+            sed -e '/^#/d' -e '/^ *"#/d' -e "s/__VERSION__/$VERSION/g" -e "s/__OWNER__/$OWNER/g" \
+              -e "s/__REPO__/$REPO_NAME/g" -e "s/__X64_SHA256__/$x64sha/g" -e "s/__ARM64_SHA256__/$armsha/g" "$1"
+          }
+          {
+            echo '### winget (first PR to microsoft/winget-pkgs by hand, see docs/RELEASING.md)'
+            for f in packaging/winget/*.yaml; do
+              printf '\n`%s`\n\n```yaml\n%s\n```\n' "$(basename "$f")" "$(fill "$f")"
+            done
+            printf '\n### Scoop (bucket/tabswitcher.json in your bucket)\n\n```json\n%s\n```\n' \
+              "$(fill packaging/scoop/tabswitcher.json)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # One deploy path for the site: the same workflow that runs on site changes. It waits for
+  # the Windows job (latest.json) but still deploys the mac appcast if that job fails.
+  pages:
+    needs: [release, windows]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: read
       pages: write

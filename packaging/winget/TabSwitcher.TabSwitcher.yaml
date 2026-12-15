@@ -1,0 +1,7 @@
+# Template: .github/workflows/release.yml fills in the double-underscore placeholders, drops
+# these comment lines and prints the result. See docs/RELEASING.md (winget).
+PackageIdentifier: TabSwitcher.TabSwitcher
+PackageVersion: __VERSION__
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.10.0
