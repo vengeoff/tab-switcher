@@ -144,7 +144,7 @@ Timing (release, M1 Pro under load average about 10, so noisy; ranges over 3 run
 
 Budget: `decide` p99 ≤ 100 µs, Space p99 ≤ 200 µs, bench p99 within +15% of 4.4 µs. The bench types only dictionary words, so it never searches; in the eval the search moves Space p99 from about 4 to about 11 µs, which lifts `on_key` p99 over all keys by about 15%. No cap was needed beyond the length limits.
 
-## Current (Task 25–26 review fixes)
+## After the Task 25–26 review fixes
 
 | scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -167,6 +167,28 @@ Budget: `decide` p99 ≤ 100 µs, Space p99 ≤ 200 µs, bench p99 within +15% o
 Word-level eval (`eval.rs`, 3 201 rows with the new `hand` rows): precision 1.0000, recall 0.9797; early switches 791 true, 0 false, with and without context.
 
 Timing (release, M1 Pro, load average about 10–14): callback bench p99 4.3–4.4 µs; Space p99 9–13 µs; `on_key` p99 4.9–6.0 µs per scenario; `decide` p99 29–36 µs.
+
+## Current (Task 31B: normalized counts)
+
+Every model, en and ru included, now stores counts per 10^9 corpus tokens (`build-models`, all languages from `Lang::ALL`). The en corpus has 7.35e8 tokens and ru 1.55e8, so en counts scale by 1.36 and ru by 6.46: `FREQ_RATIO` across the pair moves by 4.75x. On raw counts the rule was in effect 210x for a typed Russian word against its English reading and 4 750x the other way; now it is 1 000x both ways. No constant was retuned. `FREQ_RATIO` 500 gives the same word-level recall; 300 wins `ину` back (0.9805) but switches real English words (`celt` → `суде`, `cel` → `суд`), so it stays 1 000.
+
+Over the dictionaries (3+ letters, a typed dictionary word against a dictionary reading), 15 English words now yield to their Russian reading: subtitle junk (`cfl` → `сад`, `ehf` → `ура`, `nen` → `тут`, `vvv` → `ммм`) and `tot` → `еще` (2 000x). 3 Russian words no longer yield to English, among them the `hand` row `ину` → `bye` (326x): it is now missed, and `gen-eval` reports it instead of failing. `eval.tsv` regenerates byte-identical.
+
+| scenario | slice | words | wrong | fixed | missed | broken | precision | recall | chars_late |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| start_wrong | ALL | 26 009 | 5 247 | 4 946 | 301 | 0 | 1.0000 | 0.9426 | 3.24 |
+| start_wrong | len1-2 | 5 811 | 1 569 | 1 452 | 117 | 0 | 1.0000 | 0.9254 | 1.54 |
+| start_wrong | len>=3 | 19 574 | 3 317 | 3 291 | 26 | 0 | 1.0000 | 0.9922 | 3.92 |
+| start_wrong | tokens | 624 | 361 | 203 | 158 | 0 | 1.0000 | 0.5623 | 4.35 |
+| mixed | ALL | 837 | 90 | 78 | 12 | 0 | 1.0000 | 0.8667 | 4.05 |
+| mixed | len1-2 | 188 | 20 | 10 | 10 | 0 | 1.0000 | 0.5000 | 2.00 |
+| mixed | len>=3 | 649 | 70 | 68 | 2 | 0 | 1.0000 | 0.9714 | 4.35 |
+| typo | ALL | 25 385 | 2 506 | 2 426 | 80 | 12 | 0.9951 | 0.9681 | 3.22 |
+| typo | len1-2 | 5 811 | 808 | 746 | 62 | 0 | 1.0000 | 0.9233 | 1.56 |
+| typo | len>=3 | 19 574 | 1 698 | 1 680 | 18 | 12 | 0.9929 | 0.9894 | 3.96 |
+| typo | typo | 574 | 42 | 34 | 8 | 12 | 0.7391 | 0.8095 | 4.56 |
+
+`start_right` is unchanged (0 broken). `wrong` falls by 50 on `start_wrong`: fewer words missed at the start of a sentence leave fewer later words in the wrong layout. Hints (off by default) on `start_wrong` drop from 46 (43 right) to 5 (2 right) for the same reason: most missed words they flagged are now typed after a fixed word. Word-level eval: precision 1.0000, recall 0.9797 (`rtu'` → `кегэ` now fixed, `ину` missed); early switches 787 true, 0 false.
 
 ## Assertions
 

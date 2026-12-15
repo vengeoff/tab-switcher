@@ -10,8 +10,7 @@
 Licence text: https://creativecommons.org/licenses/by-sa/4.0/. The derived model files in this
 directory are shared under the same licence. Changes: lowercased, filtered to language
 letters, most frequent words kept (up to 200 000, fewer where the 2 MB per-language budget
-requires), character trigram costs computed. For uk, be, kk, de and pl, counts are
-normalized to occurrences per 10^9 corpus tokens; Wikipedia markup is stripped and only
-in-alphabet tokens are counted.
+requires), character trigram costs computed, counts normalized to occurrences per 10^9
+corpus tokens; Wikipedia markup is stripped and only in-alphabet tokens are counted.
 
 Eval sentences (not shipped in the app) come from Tatoeba, CC BY 2.0 FR.

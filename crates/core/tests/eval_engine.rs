@@ -18,19 +18,19 @@ const SPACE: u16 = 49;
 const MANUAL_SWITCH: f64 = 0.7;
 /// Share of words (3+ letters) given one typo (`typo`).
 const TYPO_RATE: f64 = 0.03;
-/// Recall baseline (docs/eval.md, after the Task 25-26 review): (scenario, slice, recall). Bar:
+/// Recall baseline (docs/eval.md, Task 31B normalized counts): (scenario, slice, recall). Bar:
 /// at most 0.005 below it. `start_right` has no wrong words; it is held by its broken counts.
 const BASELINE: [(&str, &str, f64); 11] = [
-    ("start_wrong", "ALL", 0.9339),
-    ("start_wrong", "len1-2", 0.9238),
-    ("start_wrong", "len>=3", 0.9786),
+    ("start_wrong", "ALL", 0.9426),
+    ("start_wrong", "len1-2", 0.9254),
+    ("start_wrong", "len>=3", 0.9922),
     ("start_wrong", "tokens", 0.5623),
     ("mixed", "ALL", 0.8667),
     ("mixed", "len1-2", 0.5000),
     ("mixed", "len>=3", 0.9714),
-    ("typo", "ALL", 0.9612),
-    ("typo", "len1-2", 0.9211),
-    ("typo", "len>=3", 0.9801),
+    ("typo", "ALL", 0.9681),
+    ("typo", "len1-2", 0.9233),
+    ("typo", "len>=3", 0.9894),
     ("typo", "typo", 0.8095),
 ];
 /// Broken words allowed on any slice of `typo`: typos in the right layout that switch to junk

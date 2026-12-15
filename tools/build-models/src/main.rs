@@ -15,89 +15,28 @@ const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 /// Normalized counts are per this many corpus tokens, so corpora of different size compare.
 const PER: f64 = 1e9;
 
-/// A model to build. `lang` is set for the shipped en/ru pair (alphabet from the core);
-/// the rest carry their own alphabet. `norm` rescales counts to per-10^9 tokens (en/ru stay raw
-/// so their models stay byte-identical until phase B). `v` is the alphabet size plus one for `$`.
-struct Spec {
-    code: &'static str,
-    lang: Option<Lang>,
-    alpha: &'static str,
-    v: f64,
-    norm: bool,
-    top: usize,
-}
-
-// ponytail: phase B replaces this table with `Lang::ALL` and `Lang::is_letter`, drops `alpha`.
-const SPECS: [Spec; 7] = [
-    spec("en", Some(Lang::En), "", 28.0, false, 200_000),
-    spec("ru", Some(Lang::Ru), "", 34.0, false, 200_000),
-    spec(
-        "uk",
-        None,
-        "абвгдежзийклмнопрстуфхцчшщьюяєіїґ'",
-        35.0,
-        true,
-        200_000,
-    ),
-    spec(
-        "be",
-        None,
-        "абвгдеёжзійклмнопрстуўфхцчшыьэюя'",
-        34.0,
-        true,
-        200_000,
-    ),
-    spec(
-        "kk",
-        None,
-        "абвгдеёжзийклмнопрстуфхцчшщъыьэюяәғқңөұүһі",
-        43.0,
-        true,
-        150_000,
-    ),
-    spec(
-        "de",
-        None,
-        "abcdefghijklmnopqrstuvwxyzäöüß",
-        31.0,
-        true,
-        200_000,
-    ),
-    spec(
-        "pl",
-        None,
-        "abcdefghijklmnopqrstuvwxyząćęłńóśźż",
-        36.0,
-        true,
-        200_000,
-    ),
-];
-
-const fn spec(
-    code: &'static str,
-    lang: Option<Lang>,
-    alpha: &'static str,
-    v: f64,
-    norm: bool,
-    top: usize,
-) -> Spec {
-    Spec {
-        code,
-        lang,
-        alpha,
-        v,
-        norm,
-        top,
+/// Words kept per language: dict + tri must fit `MAX_LANG_BYTES`.
+fn top(l: Lang) -> usize {
+    match l {
+        Lang::Kk => 150_000,
+        _ => 200_000,
     }
 }
 
-/// Chars allowed in a dictionary word: the alphabet, plus the apostrophe for English.
-fn allowed(s: &Spec, c: char) -> bool {
-    match s.lang {
-        Some(l) => l.is_letter(c) || (l == Lang::En && c == '\''),
-        None => s.alpha.contains(c),
-    }
+/// Chars allowed in a dictionary word: the alphabet, plus the apostrophe where it is a letter.
+fn allowed(l: Lang, c: char) -> bool {
+    l.is_letter(c) || (l.apostrophe() && c == '\'')
 }
+
+/// Alphabet size plus one for `$`.
+fn v(l: Lang) -> f64 {
+    (0..0x500)
+        .filter_map(char::from_u32)
+        .filter(|&c| allowed(l, c))
+        .count() as f64
+        + 1.0
+}
+
 /// Character trigrams of `^^word$`.
 fn trigrams(word: &str) -> Vec<String> {
     let cs: Vec<char> = "^^".chars().chain(word.chars()).chain(['$']).collect();
@@ -110,7 +49,7 @@ fn cost(tri_weight: f64, ctx_weight: f64, v: f64) -> u64 {
 }
 
 /// All words filtered to the language alphabet, by count descending (ties: word bytes ascending).
-fn ranked(text: &str, s: &Spec) -> Vec<(String, u64)> {
+fn ranked(text: &str, l: Lang) -> Vec<(String, u64)> {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for line in text.lines() {
         let Some((w, n)) = line.split_once(' ') else {
@@ -120,18 +59,17 @@ fn ranked(text: &str, s: &Spec) -> Vec<(String, u64)> {
         let (len, Ok(n)) = (w.chars().count(), n.trim().parse::<u64>()) else {
             continue;
         };
-        if (1..=24).contains(&len) && w.chars().all(|c| allowed(s, c)) {
+        if (1..=24).contains(&len) && w.chars().all(|c| allowed(l, c)) {
             *counts.entry(w).or_default() += n;
         }
     }
-    if s.norm {
-        let total: u64 = text
-            .lines()
-            .filter_map(|l| l.rsplit_once(' ')?.1.trim().parse::<u64>().ok())
-            .sum();
-        for n in counts.values_mut() {
-            *n = ((*n as f64 * PER / total as f64).round() as u64).max(1);
-        }
+    // Per 10^9 corpus tokens: `FREQ_RATIO` compares counts across languages.
+    let total: u64 = text
+        .lines()
+        .filter_map(|l| l.rsplit_once(' ')?.1.trim().parse::<u64>().ok())
+        .sum();
+    for n in counts.values_mut() {
+        *n = ((*n as f64 * PER / total as f64).round() as u64).max(1);
     }
     let mut v: Vec<_> = counts.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -139,9 +77,9 @@ fn ranked(text: &str, s: &Spec) -> Vec<(String, u64)> {
 }
 
 /// Top words by count, sorted by word for the fst builder.
-fn parse(text: &str, s: &Spec) -> Vec<(String, u64)> {
-    let mut v = ranked(text, s);
-    v.truncate(s.top);
+fn parse(text: &str, l: Lang) -> Vec<(String, u64)> {
+    let mut v = ranked(text, l);
+    v.truncate(top(l));
     v.sort();
     v
 }
@@ -237,7 +175,7 @@ fn strip_markup(line: &str, depth: &mut u32) -> String {
 /// lines (count >= 2, descending) in the FrequencyWords format.
 fn count_wiki(code: &str, dump: &str, out: &str) {
     use std::io::{BufRead, BufReader, Write};
-    let s = SPECS.iter().find(|s| s.code == code).expect("unknown code");
+    let l = Lang::from_code(code).expect("unknown code");
     let rd = BufReader::new(bzip2::read::MultiBzDecoder::new(
         fs::File::open(dump).unwrap(),
     ));
@@ -268,7 +206,7 @@ fn count_wiki(code: &str, dump: &str, out: &str) {
             .replace('’', "'");
         for w in text.split(|c: char| !(c.is_alphabetic() || c == '\'')) {
             let w = w.trim_matches('\'');
-            if !w.is_empty() && w.chars().all(|c| allowed(s, c)) {
+            if !w.is_empty() && w.chars().all(|c| allowed(l, c)) {
                 *counts.entry(w.to_string()).or_default() += 1;
             }
         }
@@ -350,7 +288,7 @@ fn main() {
         return count_wiki(code, dump, out);
     }
     let [_, corpus, out, codes @ ..] = &args[..] else {
-        eprintln!("usage: build-models <corpus> <out-dir> [codes...]  (default: en ru)");
+        eprintln!("usage: build-models <corpus> <out-dir> [codes...]  (default: all)");
         eprintln!("       build-models gen-eval <corpus> <assets> <out.tsv>");
         eprintln!("       build-models gen-sentences <tatoeba-dir> <out-dir>");
         eprintln!("       build-models count-wiki <code> <dump.xml.bz2> <out.txt>");
@@ -359,11 +297,11 @@ fn main() {
     };
     fs::create_dir_all(out).unwrap();
     let mut total = 0;
-    for s in SPECS
+    for &l in Lang::ALL
         .iter()
-        .filter(|s| codes.iter().any(|c| c == s.code) || (codes.is_empty() && s.lang.is_some()))
+        .filter(|l| codes.is_empty() || codes.iter().any(|c| c == l.code()))
     {
-        let code = s.code;
+        let code = l.code();
         // FrequencyWords list and/or Wikipedia counts: both are `word count` lines, so
         // concatenation sums them.
         let read =
@@ -374,7 +312,7 @@ fn main() {
             "{code}: no corpus in {corpus}"
         );
         let text = full.unwrap_or_default() + &wiki.unwrap_or_default();
-        let words = parse(&text, s);
+        let words = parse(&text, l);
         let dict = Path::new(out).join(format!("{code}.dict.fst"));
         let tri = Path::new(out).join(format!("{code}.tri.fst"));
         let (a, b) = (
@@ -382,7 +320,7 @@ fn main() {
                 &dict,
                 thresholds(&words).into_iter().chain(words.iter().cloned()),
             ),
-            write_fst(&tri, trigram_model(&words, s.v).into_iter()),
+            write_fst(&tri, trigram_model(&words, v(l)).into_iter()),
         );
         println!("{code}: {} words, dict {a} B, tri {b} B", words.len());
         assert!(a + b <= MAX_LANG_BYTES, "{code} exceeds 2 MB, lower top");
@@ -395,10 +333,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn en() -> &'static Spec {
-        &SPECS[0]
-    }
 
     #[test]
     fn trigrams_of_kot() {
@@ -415,10 +349,15 @@ mod tests {
 
     #[test]
     fn parse_filters_and_orders() {
-        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", en());
+        let w = parse("The 5\nthe 3\nb 5\nа1 9\nhello 10\nx\n", Lang::En);
+        // Per 10^9 of the 32 tokens, out-of-alphabet "а1" included.
         assert_eq!(
             w,
-            [("b".into(), 5), ("hello".into(), 10), ("the".into(), 8)]
+            [
+                ("b".into(), 156_250_000),
+                ("hello".into(), 312_500_000),
+                ("the".into(), 250_000_000)
+            ]
         );
     }
 
@@ -438,14 +377,14 @@ mod tests {
 
     #[test]
     fn alphabet_sizes_match_v() {
-        for s in SPECS.iter().filter(|s| s.lang.is_none()) {
-            assert_eq!(s.alpha.chars().count() as f64 + 1.0, s.v, "{}", s.code);
-        }
+        let got: Vec<f64> = Lang::ALL.iter().map(|&l| v(l)).collect();
+        // en ru uk be kk de pl: letters, the apostrophe where used, `$`.
+        assert_eq!(got, [28.0, 34.0, 35.0, 34.0, 43.0, 31.0, 36.0]);
     }
 
     #[test]
     fn normalizes_to_per_billion() {
-        let uk = SPECS.iter().find(|s| s.code == "uk").unwrap();
+        let uk = Lang::Uk;
         // total 4 tokens: "а" is 1/4 of the corpus.
         assert_eq!(
             parse("а 1\nб 3\n", uk),
