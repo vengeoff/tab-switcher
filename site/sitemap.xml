@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://__OWNER__.github.io/__REPO__/</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://__OWNER__.github.io/__REPO__/</loc>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://__OWNER__.github.io/__REPO__/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://__OWNER__.github.io/__REPO__/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://__OWNER__.github.io/__REPO__/en/"/>
+  </url>
+  <url>
+    <loc>https://__OWNER__.github.io/__REPO__/en/</loc>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://__OWNER__.github.io/__REPO__/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://__OWNER__.github.io/__REPO__/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://__OWNER__.github.io/__REPO__/en/"/>
+  </url>
   <url><loc>https://__OWNER__.github.io/__REPO__/privacy.html</loc></url>
 </urlset>

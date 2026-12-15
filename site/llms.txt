@@ -1,22 +1,26 @@
 # Tab Switcher
 
-> Free, open-source (MIT) Punto Switcher alternative for macOS 14+ on Apple Silicon. Fixes text typed in the wrong keyboard layout (Russian and English, for example `ghbdtn` becomes `привет`) and switches the layout. Rust core, native SwiftUI menu-bar app. The site is in Russian.
+> Free, open-source (MIT) Punto Switcher alternative. Fixes text typed in the wrong keyboard layout (for example `ghbdtn` becomes `привет`) and switches the layout. Version 0.2.0: macOS 14+ on Apple Silicon, plus a Windows 10 22H2 / 11 x64 beta. Rust core, native SwiftUI menu-bar app on macOS, Tauri tray app on Windows. The site is in Russian and English.
 
-- Corrects the word after a space, punctuation or Enter; can also correct mid-word when the layout is clearly wrong.
-- Hotkeys: double Shift fixes or reverts the last word; Option+Shift+Space fixes the selection; Control+Option+T transliterates; Control+Option+C changes case; Control+Option+P pauses.
-- Learns locally: two undos of a correction stop it for that word; two manual conversions make it automatic.
-- Imports and exports dictionaries: exceptions as TXT (one word per line, `#` comments), autoreplace as CSV `from,to`, learned words as CSV `word,lang,count`.
-- Needs Input Monitoring (to see keystrokes) and Accessibility (to erase and retype the word). Keystrokes are not logged or sent. The only network access is the optional Sparkle update check in release builds.
-- Install: DMG from GitHub Releases. A Homebrew tap is planned.
-- Compared with Punto Switcher for Mac: open source (MIT), TXT/CSV import and export, on-device learning with a visible, editable list, no telemetry.
-- Accuracy on the bundled evaluation set (3 106 cases): precision 100%, recall about 98%.
-- Planned, no dates: Windows, more languages and layouts, fewer missed corrections.
-- Not available for Intel Macs. Only Russian and English layouts in version 1.
+- Languages: Russian, English, Ukrainian, Belarusian, Kazakh, German, Polish; up to four active at once. Pairs with different scripts (such as English and Russian) switch automatically; pairs that are easy to confuse work only on demand (double Shift).
+- Corrects the word after a space, punctuation or Enter; can also correct mid-word when the layout is clearly wrong. Tolerates typos, uses the previous word's language, and fixes short words retroactively (`z ghbdtn` becomes `я привет`).
+- Never touches URLs, file paths, e-mail addresses or code identifiers.
+- Hotkeys on macOS: double Shift fixes or reverts the last word; Option+Shift+Space fixes the selection; Control+Option+T transliterates; Control+Option+C changes case; Control+Option+P pauses. On Windows: double Shift and Shift+Scroll Lock (pause); selection hotkeys are not implemented in the beta.
+- Learns locally: two undos of a correction stop it for that word; two manual conversions make it automatic; per-language-pair thresholds adapt to the user's undos and manual fixes; "learn from my text" adds words from a chosen file; per-app profiles (strict by default in terminals and code editors); optional low-confidence hint, off by default.
+- Imports and exports word lists: exceptions as TXT (one word per line, `#` comments), autoreplace as CSV `from,to`, learned words as CSV `word,lang,count`.
+- Privacy: keystrokes are not logged or sent. The core makes no network requests; the only network access is the update check in release builds that include the updater (optional on macOS; the Windows beta checks on every start).
+- macOS needs Input Monitoring and Accessibility. Releases are not notarized: open with right-click, Open. The Windows installer (`TabSwitcher-<version>-x64-setup.exe`) is unsigned and triggers a SmartScreen warning.
+- Accuracy (Russian and English, bundled evaluation sets): 3 201 words, precision 100%, recall 98.0%; 26 009 words typed in the correct layout, 0 changed; sentences typed in the wrong layout, 93.4% of words fixed, 0 broken; 624 URLs, paths and code tokens, 0 changed. Numbers for the newer languages are not published yet.
+- Performance on an M1 Pro: about 4.4 µs p99 per key in the core, 9 to 13 µs p99 for the word-boundary decision, 0% idle CPU, about 28 MB memory (estimate). Windows is not measured yet.
+- Compared with Punto Switcher for Mac: open source, TXT/CSV import and export, on-device learning with a visible, editable list, no telemetry.
+- Not available for Intel Macs. Planned, no dates: Windows selection fixes, French and Spanish, signed builds, Homebrew, winget and Scoop.
 
 ## Links
 
 - [Landing page (Russian)](https://__OWNER__.github.io/__REPO__/)
-- [Download the latest DMG](https://github.com/__OWNER__/__REPO__/releases/latest)
+- [Landing page (English)](https://__OWNER__.github.io/__REPO__/en/)
+- [Download the latest release](https://github.com/__OWNER__/__REPO__/releases/latest)
 - [Source code](https://github.com/__OWNER__/__REPO__)
 - [Privacy policy (Russian)](https://__OWNER__.github.io/__REPO__/privacy.html)
+- [Accuracy evaluation](https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md)
 - [Performance measurements](https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md)

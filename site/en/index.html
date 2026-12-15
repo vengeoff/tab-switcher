@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tab Switcher: fix text typed in the wrong keyboard layout, for Mac and Windows</title>
+<meta name="description" content="Free, open-source Punto Switcher alternative. Fixes words typed in the wrong keyboard layout (ghbdtn → привет) and switches the layout. Seven languages, learns from your corrections, TXT and CSV import. macOS, Windows beta.">
+<link rel="canonical" href="https://__OWNER__.github.io/__REPO__/en/">
+<link rel="alternate" hreflang="ru" href="https://__OWNER__.github.io/__REPO__/">
+<link rel="alternate" hreflang="en" href="https://__OWNER__.github.io/__REPO__/en/">
+<link rel="alternate" hreflang="x-default" href="https://__OWNER__.github.io/__REPO__/en/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f5f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/icon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:site_name" content="Tab Switcher">
+<meta property="og:title" content="Tab Switcher: keyboard layout fixer for Mac and Windows">
+<meta property="og:description" content="Typed ghbdtn, got привет. A free, open-source Punto Switcher alternative: seven languages, macOS and a Windows beta.">
+<meta property="og:url" content="https://__OWNER__.github.io/__REPO__/en/">
+<meta property="og:image" content="https://__OWNER__.github.io/__REPO__/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The word ghbdtn corrected to привет. Tab Switcher for macOS.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Tab Switcher: keyboard layout fixer for Mac and Windows">
+<meta name="twitter:description" content="Typed ghbdtn, got привет. A free, open-source Punto Switcher alternative: seven languages, macOS and a Windows beta.">
+<meta name="twitter:image" content="https://__OWNER__.github.io/__REPO__/assets/og.png">
+<link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Tab Switcher",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": ["macOS 14 or later, Apple Silicon", "Windows 10 22H2 or Windows 11, x64 (beta)"],
+  "softwareVersion": "0.2.0",
+  "inLanguage": "en",
+  "description": "Fixes text typed in the wrong keyboard layout and switches the layout. Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Learns from the user's corrections, imports and exports word lists as TXT and CSV.",
+  "url": "https://__OWNER__.github.io/__REPO__/en/",
+  "downloadUrl": "https://github.com/__OWNER__/__REPO__/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="./" aria-label="Tab Switcher, home">
+    <img src="../assets/icon.svg" width="28" height="28" alt="">
+    <span>Tab Switcher</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="#install">Install</a>
+    <a href="#languages">Languages</a>
+    <a href="#compare">Compare</a>
+    <a href="#faq">FAQ</a>
+    <a href="https://github.com/__OWNER__/__REPO__">GitHub</a>
+    <a class="lang-switch" href="../" hreflang="ru" lang="ru"><span aria-hidden="true">RU</span><span class="visually-hidden">Русская версия</span></a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Fixes text typed in the wrong keyboard&nbsp;layout</h1>
+      <p class="lede">Tab Switcher notices a word typed in the wrong layout, retypes it and switches the layout. Seven languages, learns from your corrections, open source. A free Punto Switcher alternative for Mac, now with a Windows beta.</p>
+      <div class="cta">
+        <a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Download for Mac</a>
+        <a class="button button-quiet" href="#windows">Windows beta</a>
+      </div>
+      <p class="req">Version 0.2.0. macOS 14 or later on Apple Silicon (M1 or newer). Windows 10 22H2 and Windows 11, x64. MIT license.</p>
+    </div>
+
+    <figure class="specimen" aria-label="Example: ghbdtn typed, after Space it becomes привет">
+      <div class="line typed" aria-hidden="true"><span class="wrong">ghbdtn</span><kbd class="key key-space">space</kbd><span class="layout">EN</span></div>
+      <div class="line fixed" aria-hidden="true"><span class="word">привет</span><span class="caret"></span><span class="layout layout-ru">RU</span></div>
+      <figcaption>The word is fixed after Space, punctuation or Return, and the layout switches to Russian.</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" id="features" aria-labelledby="features-title">
+    <h2 id="features-title">What it does</h2>
+    <dl class="pairs">
+      <div>
+        <dt><code>ghbdtn</code> <span class="to">→</span> <code>привет</code><br><code>руддщ</code> <span class="to">→</span> <code>hello</code></dt>
+        <dd>Fixes a word in either direction between your active languages. When in doubt it leaves the word alone: a wrong fix hurts more than a missed one. It recognizes a mistyped word too, and a typo in the right layout does not get turned into gibberish.</dd>
+      </div>
+      <div>
+        <dt><code>z ghbdtn</code> <span class="to">→</span> <code>я привет</code></dt>
+        <dd>A short word is fixed after the fact, together with the next one, once that one makes the language clear. The language of the previous word counts too.</dd>
+      </div>
+      <div>
+        <dt><code>user@mail.com</code> <code>~/projects</code> <code>getValue</code></dt>
+        <dd>Never touches URLs, paths, e-mail addresses or code identifiers.</dd>
+      </div>
+      <div>
+        <dt><code>ghbd</code><span class="to">…</span></dt>
+        <dd>Can fix a word mid-typing, before the space, when the layout is clearly wrong. You can turn this off.</dd>
+      </div>
+      <div>
+        <dt><kbd>⇧</kbd> <kbd>⇧</kbd></dt>
+        <dd>Double Shift converts the last word if the app missed it, and reverts it if the app got it wrong.</dd>
+      </div>
+      <div>
+        <dt><kbd>⌥⇧Space</kbd></dt>
+        <dd>Converts the selected text. <kbd>⌃⌥T</kbd> transliterates the selection, <kbd>⌃⌥C</kbd> changes its case, <kbd>⌃⌥P</kbd> pauses. All shortcuts can be changed.</dd>
+      </div>
+      <div>
+        <dt><code>HEllo</code> <span class="to">→</span> <code>Hello</code></dt>
+        <dd>Fixes two capital letters at the start of a word.</dd>
+      </div>
+      <div>
+        <dt><code>ssh</code> <code>npm</code></dt>
+        <dd>Leaves exception words alone. Stays quiet in the apps you choose and pauses by itself in password fields.</dd>
+      </div>
+      <div>
+        <dt><code>brb</code> <span class="to">→</span> <code>be right back</code></dt>
+        <dd>Auto-replace: your own abbreviations expand into the text you want.</dd>
+      </div>
+    </dl>
+    <figure class="shot shot-wide">
+      <img src="../assets/hotkeys.webp" width="1520" height="730" loading="lazy" decoding="async"
+           alt="Tab Switcher settings window, Hotkeys tab, in Russian: convert the last word with double Shift, convert the selection with Option Shift Space, transliterate with Control Option T, change case with Control Option C, pause with Control Option P.">
+      <figcaption>Settings on macOS, Hotkeys tab (Russian interface).</figcaption>
+    </figure>
+  </section>
+
+  <section class="band split" id="languages" aria-labelledby="languages-title">
+    <div>
+      <h2 id="languages-title">Seven languages</h2>
+      <p>Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish. Up to four languages are active at once, one layout each.</p>
+      <p>When two languages use different scripts, a word in the wrong layout turns into obvious gibberish, and the app switches that pair on its own. When they share an alphabet or many words, a mistake looks like a real word. Those pairs work only with double Shift and never switch by themselves.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="compare pairs-table">
+        <thead>
+          <tr><th scope="col">Pair</th><th scope="col">Mode</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">English ↔ Russian</th><td>Automatic</td></tr>
+          <tr><th scope="row">English ↔ Ukrainian</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">English ↔ Belarusian</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">English ↔ Kazakh</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">English ↔ German</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">English ↔ Polish</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">Russian ↔ Ukrainian</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">Russian ↔ German</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">Russian ↔ Polish</th><td>TODO(pairs)</td></tr>
+        </tbody>
+      </table>
+      <p class="note">Each pair's mode comes from its own evaluation run. A pair that misses the quality bar works only on demand.</p>
+    </div>
+  </section>
+
+  <section class="band split" id="learning" aria-labelledby="learning-title">
+    <div>
+      <h2 id="learning-title">Learns from your corrections</h2>
+      <p>The app remembers what you corrected after it and does not repeat the mistake. All learning happens on your computer.</p>
+      <p>Learned words are listed on the Learning tab, where you can review, delete or export them. One switch turns learning off.</p>
+    </div>
+    <ol class="rules">
+      <li>
+        <p class="rule-input"><kbd>⇧</kbd> <kbd>⇧</kbd> <span>×2</span></p>
+        <p>You undid a word's fix twice. From then on it stays the way you typed it.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>xfqybr</code> <span class="to">→</span> <code>чайник</code> <span>×2</span></p>
+        <p>You fixed a missed word by hand twice. From then on the app fixes it itself.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>Ксюша</code> <code>kubectl</code></p>
+        <p>Names, slang and terms you type and keep become familiar to the app.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>ru ↔ en</code></p>
+        <p>For each language pair the app counts your undos and manual fixes and becomes bolder or more careful. Only the counts are stored, no words.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>notes.txt</code></p>
+        <p>Learn from my text: pick a file, and words missing from the dictionary that appear at least twice become familiar. The text itself is not kept.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>Terminal</code> <code>VS Code</code></p>
+        <p>App profiles: auto, on demand only, or off. Terminals and code editors default to a strict mode with no mid-word fixes.</p>
+      </li>
+      <li>
+        <p class="rule-input"><span class="layout-chip">RU</span></p>
+        <p>An optional hint when unsure. If a word almost qualified, the menu bar icon shows the other language for 1.5 seconds. Double Shift converts the word.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="band split" id="files" aria-labelledby="files-title">
+    <div>
+      <h2 id="files-title">Word lists in plain files</h2>
+      <p>Exceptions, auto-replacements and learned words import and export as TXT and CSV in UTF-8. Punto Switcher for Mac has nothing like it.</p>
+      <p>Import merges or replaces the old list and shows a report: rows added, duplicates, and which lines had errors. The files live in <code>~/Library/Application&nbsp;Support/TABswitcher/</code> on Mac and <code>%APPDATA%\TabSwitcher\</code> on Windows, so any editor can open them.</p>
+    </div>
+    <div class="files">
+      <figure>
+        <figcaption><span>exceptions.txt</span> one word per line, <code>#</code> for comments</figcaption>
+        <pre><code># never convert
+ssh
+npm
+kubectl</code></pre>
+      </figure>
+      <figure>
+        <figcaption><span>autoreplace.csv</span> abbreviation and replacement</figcaption>
+        <pre><code>from,to
+brb,be right back
+спс,спасибо</code></pre>
+      </figure>
+      <figure>
+        <figcaption><span>learned.csv</span> word, language, weight</figcaption>
+        <pre><code>word,lang,count
+ксюша,ru,6
+kubectl,en,4</code></pre>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band split" id="inside" aria-labelledby="inside-title">
+    <h2 id="inside-title">Accurate, light and open</h2>
+    <div>
+      <p>Accuracy is checked on test sets that ship in the repository. On 3,201 words: zero wrong fixes, and 98.0% of the words typed in the wrong layout were found. On 26,009 words from real sentences typed in the right layout, the app changed none. The same sentences in the wrong layout were fixed at 93.4%, with no word broken. Of 624 URLs, paths and code fragments, none was touched. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">How we measured</a>.</p>
+      <p>The core is written in Rust, the Mac interface in SwiftUI. Measured on a MacBook Pro with M1 Pro: about 4.4&nbsp;µs per key in the core (p99, excluding the OS), 9 to 13&nbsp;µs for the word-boundary decision with typo search, no CPU use when idle, and about 28&nbsp;MB of memory for the app with the core running by our estimate (the Memory column in Activity Monitor). <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md">How we measured</a>.</p>
+      <p class="note">These numbers are for the Russian and English pair. Numbers for the new languages: TODO(pairs). Windows has not been measured yet.</p>
+      <p>The source code is open under the MIT license. The app is free, with no ads and no subscriptions.</p>
+    </div>
+  </section>
+
+  <section class="band" id="compare" aria-labelledby="compare-title">
+    <h2 id="compare-title">How it compares with Punto Switcher and Caramba Switcher</h2>
+    <div class="table-wrap">
+      <table class="compare compare-3">
+        <thead>
+          <tr><th scope="col"><span class="visually-hidden">Compared</span></th><th scope="col">Tab Switcher</th><th scope="col">Punto Switcher</th><th scope="col">Caramba Switcher</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Platforms</th><td>macOS 14+ on Apple Silicon, Windows beta</td><td>Windows, macOS</td><td>Windows, macOS</td></tr>
+          <tr><th scope="row">Price</th><td>Free</td><td>Free</td><td>Classic for Windows is free, Pro costs 499&nbsp;₽ a year after a 3-day trial</td></tr>
+          <tr><th scope="row">Source code</th><td>Open, MIT license</td><td>Closed</td><td>Not published</td></tr>
+          <tr><th scope="row">Languages on the official site</th><td>7</td><td>Russian, English</td><td>Russian, English (Pro)</td></tr>
+          <tr><th scope="row">Learns from your corrections</th><td>Yes, on your computer. The learned list is visible, exportable and deletable</td><td>No (Mac version)</td><td>Yes</td></tr>
+          <tr><th scope="row">Word list import and export</th><td>TXT and CSV, with a per-line error report</td><td>No (Mac version)</td><td>Not mentioned on the official site</td></tr>
+          <tr><th scope="row">Network</th><td>The core never goes online. Only the update check</td><td>Closed source, cannot be verified</td><td>Pro updates its language model weekly, the Corporate edition works offline</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Based on the official <a href="https://yandex.ru/soft/punto/">Punto Switcher</a> and <a href="https://caramba-switcher.com/">Caramba Switcher</a> sites, checked in December 2026. If something is out of date, open an <a href="https://github.com/__OWNER__/__REPO__/issues">issue</a> and we will fix it.</p>
+  </section>
+
+  <section class="band" id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Install on Mac</h2>
+    <div class="install">
+      <ol class="steps">
+        <li>
+          <h3>Download and move to Applications</h3>
+          <p><a href="https://github.com/__OWNER__/__REPO__/releases/latest">Download the DMG</a> from the latest release, open it and drag Tab Switcher into Applications. Homebrew install will come later.</p>
+        </li>
+        <li>
+          <h3>Open it the first time</h3>
+          <p>The build is not notarized, so macOS blocks a double-click. Right-click Tab Switcher.app in Applications, choose Open, then Open again. On macOS 15 and later, if there is no Open button, go to System Settings, Privacy &amp; Security, and click Open Anyway. You need this once per version.</p>
+        </li>
+        <li>
+          <h3>Grant two permissions</h3>
+          <p>The buttons in the permissions window open the right panes of System Settings (Privacy &amp; Security). Turn Tab Switcher on in both lists and the window closes by itself. macOS may ask again after an update, because the build is not signed with a Developer ID.</p>
+          <dl class="perms">
+            <dt>Input Monitoring</dt>
+            <dd>To see key presses and notice a word in the wrong layout. Key presses are not stored or sent anywhere.</dd>
+            <dt>Accessibility</dt>
+            <dd>To erase the word, type the fixed one and read the selected text for the selection shortcut.</dd>
+          </dl>
+        </li>
+        <li>
+          <h3>Check your layouts</h3>
+          <p>Add the layouts for your languages in System Settings, Keyboard, Input Sources. Type <code>ghbdtn</code> and a space.</p>
+        </li>
+      </ol>
+      <div class="install-shots">
+        <figure class="shot shot-small">
+          <img src="../assets/menu.webp" width="600" height="398" loading="lazy" decoding="async"
+               alt="The app's menu bar menu, in Russian: a warning that Input Monitoring and Accessibility are needed, a Grant permissions button, recent fixes, Settings and Quit.">
+          <figcaption>The menu bar menu before permissions are granted (Russian interface).</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="band split" id="windows" aria-labelledby="windows-title">
+    <div>
+      <h2 id="windows-title">Windows beta</h2>
+      <p>The same Rust core, a keyboard hook and a tray app. Requires Windows 10 22H2 or Windows 11, x64.</p>
+      <p><a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Download the installer</a></p>
+    </div>
+    <div>
+      <ol class="steps">
+        <li>
+          <h3>Download the installer</h3>
+          <p>Get <code>TabSwitcher-&lt;version&gt;-x64-setup.exe</code> from the latest release. It installs for the current user and does not need admin rights.</p>
+        </li>
+        <li>
+          <h3>Get past SmartScreen</h3>
+          <p>The installer is not signed yet, so Windows shows "Windows protected your PC". Click "More info", then "Run anyway". Some antivirus tools flag any app that hooks the keyboard and types text. The source is open for you to check.</p>
+        </li>
+        <li>
+          <h3>Find the tray icon</h3>
+          <p>It opens the settings. Double Shift converts the last word, <kbd>Shift</kbd>+<kbd>Scroll&nbsp;Lock</kbd> pauses.</p>
+        </li>
+      </ol>
+      <p class="note">Not in the beta yet: the selection shortcuts (convert, transliterate, case) do nothing, and memory and latency on Windows have not been measured. Report bugs in <a href="https://github.com/__OWNER__/__REPO__/issues">issues</a> with the app and your layouts.</p>
+    </div>
+  </section>
+
+  <section class="band split" id="privacy" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">Privacy</h2>
+    <div>
+      <p>Key presses are never logged or sent anywhere. The only things written to disk, in the app's folder on your computer, are your lists, per-pair counters and, if learning is on, learned words. Learning from a text keeps only the words it adds.</p>
+      <p>The core never goes online. The one exception is the update check in release builds that include the updater. On Mac you can turn it off; the policy covers Windows. Builds from source never go online at all. <a href="../privacy.html">Privacy policy</a> (in Russian).</p>
+    </div>
+  </section>
+
+  <section class="band split" id="roadmap" aria-labelledby="roadmap-title">
+    <h2 id="roadmap-title">What's next</h2>
+    <div>
+      <ul class="plan">
+        <li><strong>Windows.</strong> Selection fixes, memory and latency measurements, an ARM64 build.</li>
+        <li><strong>More languages.</strong> French and Spanish.</li>
+        <li><strong>Signed builds.</strong> So macOS and Windows stop warning at install.</li>
+        <li><strong>Package managers.</strong> Homebrew, winget and Scoop.</li>
+      </ul>
+      <p class="note">Plans without dates. Details in the <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/plan-wave2.md">development plan</a> (in Russian).</p>
+    </div>
+  </section>
+
+  <section class="band" id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">FAQ</h2>
+    <div class="faq">
+      <details>
+        <summary>Is it safe? The app sees everything I type.</summary>
+        <p>It does, otherwise it could not spot the wrong layout. But key presses are never written to files or logs and never leave your computer. In memory it keeps the current and previous word, a short list of recent fixes for the menu and, while learning is on, counters for words missing from the dictionary. An unknown word typed 4 times is saved to <code>learned.csv</code>: usually names and nicknames, though a letters-only password can end up there if the field is not marked as a password field. You can review, export and delete learned words, or turn learning off. In excluded apps and password fields the app does not process typing. More in the <a href="../privacy.html">privacy policy</a>. The code is open, so you can check.</p>
+      </details>
+      <details>
+        <summary>Which languages are supported?</summary>
+        <p>Russian, English, Ukrainian, Belarusian, Kazakh, German and Polish, up to four at once. Pairs with different scripts, such as English and Russian, switch on their own. Pairs where a mistake is hard to tell from a real word work only with double Shift. See each pair's mode in the <a href="#languages">table above</a>. Layout variants (ABC, US, Russian, Russian PC) are supported.</p>
+      </details>
+      <details>
+        <summary>Is there a Windows version?</summary>
+        <p>Yes, in beta: Windows 10 22H2 and Windows 11, x64. The installer is not signed yet, so SmartScreen warns on first run. Selection fixes, transliteration and case change do not work on Windows yet. <a href="#windows">How to install</a>.</p>
+      </details>
+      <details>
+        <summary>Why two permissions on Mac?</summary>
+        <p>Input Monitoring lets the app see key presses. Accessibility lets it erase the wrong word, type the fixed one and read the selected text. Without either one the app does not work. You grant and revoke them in System Settings, Privacy &amp; Security.</p>
+      </details>
+      <details>
+        <summary>Which import and export formats?</summary>
+        <p>Exceptions: TXT, one word per line, lines starting with <code>#</code> are comments. Auto-replacements: CSV with <code>from,to</code> columns. Learned words: CSV with <code>word,lang,count</code> columns, where <code>lang</code> is a language code such as <code>ru</code>, <code>en</code> or <code>uk</code>. UTF-8; Windows line endings and a BOM are fine.</p>
+      </details>
+      <details>
+        <summary>How does learning work?</summary>
+        <p>Undo a word's fix twice and the app stops fixing it. Fix a word yourself twice and the app starts fixing it automatically. Words you type and keep count over time too. Your undos and manual fixes also tune how careful the app is for each language pair. All of it stays on your computer, is visible on the Learning tab and is turned off there.</p>
+      </details>
+      <details>
+        <summary>How do I uninstall it?</summary>
+        <p>On Mac, quit Tab Switcher from its menu bar menu and move it from Applications to the Trash. To remove the data too, delete <code>~/Library/Application&nbsp;Support/TABswitcher/</code> and remove the app from Input Monitoring and Accessibility in System Settings. On Windows, uninstall it from Settings, Apps; the data is in <code>%APPDATA%\TabSwitcher\</code>.</p>
+      </details>
+      <details>
+        <summary>Does it run on Intel Macs?</summary>
+        <p>No. The Mac version is built only for Apple Silicon (M1 or newer) and needs macOS 14 Sonoma or later.</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p class="foot-links">
+    <a href="https://github.com/__OWNER__/__REPO__">GitHub</a>
+    <a href="https://github.com/__OWNER__/__REPO__/blob/main/LICENSE">MIT license</a>
+    <a href="../privacy.html">Privacy</a>
+    <a href="../" hreflang="ru" lang="ru">Русский</a>
+  </p>
+  <p>Language models are built from the <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a> lists (Hermit Dave), based on OpenSubtitles data, and from Belarusian and Kazakh <a href="https://dumps.wikimedia.org/">Wikipedia</a> dumps. They are distributed under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Accuracy test sentences come from <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0 FR).</p>
+  <p>Punto Switcher and Caramba Switcher are trademarks of their respective owners. Tab Switcher is not affiliated with them.</p>
+</footer>
+</body>
+</html>

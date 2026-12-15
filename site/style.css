@@ -157,6 +157,15 @@ kbd {
 .top nav { display: flex; gap: clamp(1rem, 3vw, 2rem); font-size: 0.95rem; }
 .top nav a { color: var(--ink); text-decoration: none; padding: 0.25rem 0; }
 .top nav a:hover { color: var(--accent); text-decoration: underline; }
+.top nav { flex-wrap: wrap; row-gap: 0.25rem; }
+.top nav .lang-switch {
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 
 /* Hero */
 
@@ -168,6 +177,8 @@ kbd {
 }
 @media (min-width: 60rem) {
   .hero { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+  /* Half-width column: scale the specimen to it, or the layout badge overflows near 60rem. */
+  .hero .specimen { font-size: clamp(2.6rem, 4.6vw, 5.25rem); }
 }
 
 .hero h1 {
@@ -405,6 +416,24 @@ kbd {
   .compare tbody th { width: 34%; }
 }
 .note { margin-top: 1.5rem; color: var(--muted); font-size: 0.95rem; }
+/* Three products: keep columns even and let the table scroll on phones. */
+.compare-3 { min-width: 38rem; }
+.compare-3 tbody th { width: 22%; }
+.compare-3 td { width: 26%; }
+.compare-3 td:nth-child(3) { color: var(--muted); }
+.pairs-table tbody th, .pairs-table td { width: auto; }
+@media (max-width: 56rem) { .split > .table-wrap { margin-top: 1.5rem; } }
+.layout-chip {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  padding: 0.35em 0.5em;
+  border: 1.5px solid currentColor;
+  border-radius: 0.35em;
+  color: var(--accent);
+}
 
 /* Roadmap */
 

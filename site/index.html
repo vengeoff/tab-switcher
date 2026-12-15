@@ -3,9 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tab Switcher: исправление раскладки для Mac, аналог Punto Switcher</title>
-<meta name="description" content="Бесплатная программа для macOS на Apple Silicon: исправляет текст, набранный не в той раскладке (ghbdtn → привет), и переключает раскладку. Учится на ваших исправлениях, словари в TXT и CSV, открытый код (MIT).">
+<title>Tab Switcher: исправление раскладки для Mac и Windows, аналог Punto Switcher</title>
+<meta name="description" content="Бесплатная программа с открытым кодом: исправляет текст, набранный не в той раскладке (ghbdtn → привет), и переключает раскладку. Семь языков, обучение на ваших исправлениях, словари в TXT и CSV. macOS, бета для Windows.">
 <link rel="canonical" href="https://__OWNER__.github.io/__REPO__/">
+<link rel="alternate" hreflang="ru" href="https://__OWNER__.github.io/__REPO__/">
+<link rel="alternate" hreflang="en" href="https://__OWNER__.github.io/__REPO__/en/">
+<link rel="alternate" hreflang="x-default" href="https://__OWNER__.github.io/__REPO__/en/">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f4f5f6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
@@ -14,17 +17,18 @@
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ru_RU">
+<meta property="og:locale:alternate" content="en_US">
 <meta property="og:site_name" content="Tab Switcher">
-<meta property="og:title" content="Tab Switcher: исправление раскладки для Mac">
-<meta property="og:description" content="Набрали ghbdtn, получили привет. Бесплатный аналог Punto Switcher для macOS на Apple Silicon с открытым кодом.">
+<meta property="og:title" content="Tab Switcher: исправление раскладки для Mac и Windows">
+<meta property="og:description" content="Набрали ghbdtn, получили привет. Бесплатный аналог Punto Switcher с открытым кодом: семь языков, macOS и бета для Windows.">
 <meta property="og:url" content="https://__OWNER__.github.io/__REPO__/">
 <meta property="og:image" content="https://__OWNER__.github.io/__REPO__/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Слово ghbdtn, исправленное на привет. Tab Switcher для macOS.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Tab Switcher: исправление раскладки для Mac">
-<meta name="twitter:description" content="Набрали ghbdtn, получили привет. Бесплатный аналог Punto Switcher для macOS на Apple Silicon с открытым кодом.">
+<meta name="twitter:title" content="Tab Switcher: исправление раскладки для Mac и Windows">
+<meta name="twitter:description" content="Набрали ghbdtn, получили привет. Бесплатный аналог Punto Switcher с открытым кодом: семь языков, macOS и бета для Windows.">
 <meta name="twitter:image" content="https://__OWNER__.github.io/__REPO__/assets/og.png">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
@@ -33,8 +37,10 @@
   "@type": "SoftwareApplication",
   "name": "Tab Switcher",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "macOS 14 или новее, Apple Silicon",
-  "description": "Исправляет текст, набранный не в той раскладке (русская и английская), и переключает раскладку. Учится на исправлениях пользователя, импортирует и экспортирует словари в TXT и CSV.",
+  "operatingSystem": ["macOS 14 или новее, Apple Silicon", "Windows 10 22H2 или Windows 11, x64 (бета)"],
+  "softwareVersion": "0.2.0",
+  "inLanguage": "ru",
+  "description": "Исправляет текст, набранный не в той раскладке, и переключает раскладку. Русский, английский, украинский, белорусский, казахский, немецкий и польский. Учится на исправлениях пользователя, импортирует и экспортирует словари в TXT и CSV.",
   "url": "https://__OWNER__.github.io/__REPO__/",
   "downloadUrl": "https://github.com/__OWNER__/__REPO__/releases/latest",
   "license": "https://opensource.org/licenses/MIT",
@@ -53,9 +59,11 @@
   </a>
   <nav aria-label="Разделы">
     <a href="#install">Установка</a>
+    <a href="#languages">Языки</a>
     <a href="#compare">Сравнение</a>
     <a href="#faq">Вопросы</a>
     <a href="https://github.com/__OWNER__/__REPO__">GitHub</a>
+    <a class="lang-switch" href="en/" hreflang="en" lang="en"><span aria-hidden="true">EN</span><span class="visually-hidden">English version</span></a>
   </nav>
 </header>
 
@@ -63,12 +71,12 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-copy">
       <h1 id="hero-title">Исправляет текст, набранный не&nbsp;в&nbsp;той раскладке</h1>
-      <p class="lede">Tab Switcher замечает слово, набранное в английской раскладке вместо русской или наоборот, перепечатывает его и переключает раскладку. Бесплатная программа для Mac с открытым кодом, аналог Punto Switcher.</p>
+      <p class="lede">Tab Switcher замечает слово, набранное не в той раскладке, перепечатывает его и переключает раскладку. Семь языков, обучение на ваших исправлениях, открытый код. Бесплатный аналог Punto Switcher для Mac, и теперь бета для Windows.</p>
       <div class="cta">
-        <a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Скачать DMG</a>
-        <a class="button button-quiet" href="https://github.com/__OWNER__/__REPO__">Исходный код</a>
+        <a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Скачать для Mac</a>
+        <a class="button button-quiet" href="#windows">Бета для Windows</a>
       </div>
-      <p class="req">macOS 14 и новее, только Apple Silicon (M1 и новее). Лицензия MIT.</p>
+      <p class="req">Версия 0.2.0. macOS 14 и новее на Apple Silicon (M1 и новее). Windows 10 22H2 и Windows 11, x64. Лицензия MIT.</p>
     </div>
 
     <figure class="specimen" aria-label="Пример: набрано ghbdtn, после пробела стало привет">
@@ -83,7 +91,15 @@
     <dl class="pairs">
       <div>
         <dt><code>ghbdtn</code> <span class="to">→</span> <code>привет</code><br><code>руддщ</code> <span class="to">→</span> <code>hello</code></dt>
-        <dd>Исправляет слово в обе стороны, русская и английская раскладки. Если сомневается, оставляет как есть: лишнее исправление мешает сильнее пропущенного.</dd>
+        <dd>Исправляет слово в любую сторону между активными языками. Если сомневается, оставляет как есть: лишнее исправление мешает сильнее пропущенного. Слово с опечаткой тоже узнаёт, а опечатку в правильной раскладке не превращает в абракадабру.</dd>
+      </div>
+      <div>
+        <dt><code>z ghbdtn</code> <span class="to">→</span> <code>я привет</code></dt>
+        <dd>Короткое слово исправляется задним числом, вместе со следующим, когда по нему становится ясен язык. Язык предыдущего слова тоже учитывается.</dd>
+      </div>
+      <div>
+        <dt><code>user@mail.com</code> <code>~/projects</code> <code>getValue</code></dt>
+        <dd>Ссылки, пути, адреса почты и идентификаторы из кода не трогает никогда.</dd>
       </div>
       <div>
         <dt><code>ghbd</code><span class="to">…</span></dt>
@@ -113,14 +129,41 @@
     <figure class="shot shot-wide">
       <img src="assets/hotkeys.webp" width="1520" height="730" loading="lazy" decoding="async"
            alt="Окно настроек Tab Switcher, вкладка «Хоткеи»: исправить последнее слово двойным Shift, исправить выделенный текст сочетанием Option Shift Пробел, транслитерация Control Option T, смена регистра Control Option C, пауза Control Option P.">
-      <figcaption>Настройки, вкладка «Хоткеи».</figcaption>
+      <figcaption>Настройки на macOS, вкладка «Хоткеи».</figcaption>
     </figure>
+  </section>
+
+  <section class="band split" id="languages" aria-labelledby="languages-title">
+    <div>
+      <h2 id="languages-title">Семь языков</h2>
+      <p>Русский, английский, украинский, белорусский, казахский, немецкий и польский. Одновременно работают до четырёх языков, по одной раскладке на каждый.</p>
+      <p>Если у языков разная письменность, слово в чужой раскладке превращается в явную абракадабру, и такую пару программа переключает сама. Если алфавит общий или слова во многом совпадают, ошибку не отличить от настоящего слова. Такие пары работают только по двойному Shift и сами не переключаются никогда.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="compare pairs-table">
+        <thead>
+          <tr><th scope="col">Пара</th><th scope="col">Режим</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">английский ↔ русский</th><td>автоматически</td></tr>
+          <tr><th scope="row">английский ↔ украинский</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">английский ↔ белорусский</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">английский ↔ казахский</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">английский ↔ немецкий</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">английский ↔ польский</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">русский ↔ украинский</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">русский ↔ немецкий</th><td>TODO(pairs)</td></tr>
+          <tr><th scope="row">русский ↔ польский</th><td>TODO(pairs)</td></tr>
+        </tbody>
+      </table>
+      <p class="note">Режим каждой пары определяет отдельный прогон оценки. Пара, которая не прошла планку качества, работает только по сочетанию клавиш.</p>
+    </div>
   </section>
 
   <section class="band split" id="learning" aria-labelledby="learning-title">
     <div>
       <h2 id="learning-title">Учится на ваших исправлениях</h2>
-      <p>Программа запоминает, что вы поправили за ней, и больше не повторяет ошибку. Всё обучение идёт на вашем Mac.</p>
+      <p>Программа запоминает, что вы поправили за ней, и больше не повторяет ошибку. Всё обучение идёт на вашем компьютере.</p>
       <p>Выученные слова видны на вкладке «Обучение»: их можно посмотреть, удалить, выгрузить в файл. Обучение выключается одним переключателем.</p>
     </div>
     <ol class="rules">
@@ -136,6 +179,22 @@
         <p class="rule-input"><code>Ксюша</code> <code>kubectl</code></p>
         <p>Имена, сленг и термины, которые вы набираете и не правите, становятся для программы своими.</p>
       </li>
+      <li>
+        <p class="rule-input"><code>ru ↔ en</code></p>
+        <p>Для каждой пары языков программа считает ваши отмены и ручные исправления и по ним становится смелее или осторожнее. В файл попадают только счётчики, без слов.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>заметки.txt</code></p>
+        <p>Кнопка «Обучить на тексте…»: выберите файл .txt, и слова, которых нет в словаре и которые встречаются хотя бы дважды, станут знакомыми. Сам текст не сохраняется.</p>
+      </li>
+      <li>
+        <p class="rule-input"><code>Terminal</code> <code>VS Code</code></p>
+        <p>Профили приложений: авто, только по сочетанию клавиш или выключено. В терминалах и редакторах кода по умолчанию строгий режим, без исправлений посреди слова.</p>
+      </li>
+      <li>
+        <p class="rule-input"><span class="layout-chip">RU</span></p>
+        <p>Подсказка при сомнении, по желанию. Если слову чуть-чуть не хватило до исправления, значок в строке меню на полторы секунды показывает другой язык. Двойной Shift исправит слово.</p>
+      </li>
     </ol>
   </section>
 
@@ -143,7 +202,7 @@
     <div>
       <h2 id="files-title">Словари в обычных файлах</h2>
       <p>Исключения, автозамены и выученные слова импортируются и экспортируются в TXT и CSV, в UTF-8. В Punto Switcher для Mac такого нет.</p>
-      <p>Импорт объединяет списки или заменяет старый и показывает отчёт: сколько строк добавлено, сколько повторов, в каких строках ошибки. Те же файлы лежат в <code>~/Library/Application&nbsp;Support/TABswitcher/</code>, их можно открыть любым редактором.</p>
+      <p>Импорт объединяет списки или заменяет старый и показывает отчёт: сколько строк добавлено, сколько повторов, в каких строках ошибки. Файлы лежат в <code>~/Library/Application&nbsp;Support/TABswitcher/</code> на Mac и в <code>%APPDATA%\TabSwitcher\</code> на Windows, их можно открыть любым редактором.</p>
     </div>
     <div class="files">
       <figure>
@@ -169,47 +228,38 @@ kubectl,en,4</code></pre>
   </section>
 
   <section class="band split" id="inside" aria-labelledby="inside-title">
-    <h2 id="inside-title">Лёгкая и открытая</h2>
+    <h2 id="inside-title">Точная, лёгкая и открытая</h2>
     <div>
-      <p>Ядро написано на Rust, интерфейс на SwiftUI, программа живёт в строке меню. Мы замерили её на MacBook Pro с M1 Pro: обработка одного нажатия в самой программе занимает около 5&nbsp;микросекунд (p99, без учёта системы), в простое процессор не нагружается, а память приложения с работающим ядром по нашей оценке около 28&nbsp;МБ (столбец «Память» в Мониторе активности). <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md">Как мерили</a>.</p>
-      <p>Точность проверяем на наборе из 3&nbsp;106 слов, который лежит в репозитории: лишних исправлений 0, найдено около 98% слов, набранных не в той раскладке. Остальные 2% программа оставляет как есть, их можно поправить двойным Shift.</p>
+      <p>Точность проверяем на наборах, которые лежат в репозитории. На 3&nbsp;201 слове: лишних исправлений 0, найдено 98,0% слов, набранных не в той раскладке. На 26&nbsp;009 словах из настоящих предложений, набранных в правильной раскладке, программа не изменила ни одного. Те же предложения в неправильной раскладке исправлены на 93,4%, и ни одно слово не испорчено. Из 624 ссылок, путей и фрагментов кода не тронут ни один. <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/eval.md">Как проверяли</a>.</p>
+      <p>Ядро написано на Rust, интерфейс на Mac на SwiftUI. Замеры на MacBook Pro с M1 Pro: обработка нажатия в ядре около 4,4&nbsp;мкс (p99, без учёта системы), решение на границе слова с поиском опечаток от 9 до 13&nbsp;мкс, в простое процессор не нагружается, память приложения с работающим ядром по нашей оценке около 28&nbsp;МБ (столбец «Память» в Мониторе активности). <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/perf.md">Как мерили</a>.</p>
+      <p class="note">Цифры получены для пары русский и английский. Цифры по новым языкам: TODO(pairs). На Windows замеров пока нет.</p>
       <p>Исходный код открыт под лицензией MIT. Программа бесплатная, без рекламы и подписок.</p>
     </div>
   </section>
 
   <section class="band" id="compare" aria-labelledby="compare-title">
-    <h2 id="compare-title">Чем отличается от Punto Switcher</h2>
+    <h2 id="compare-title">Чем отличается от Punto Switcher и Caramba Switcher</h2>
     <div class="table-wrap">
-      <table class="compare">
+      <table class="compare compare-3">
         <thead>
-          <tr><th scope="col"><span class="visually-hidden">Что сравниваем</span></th><th scope="col">Tab Switcher</th><th scope="col">Punto Switcher для Mac</th></tr>
+          <tr><th scope="col"><span class="visually-hidden">Что сравниваем</span></th><th scope="col">Tab Switcher</th><th scope="col">Punto Switcher</th><th scope="col">Caramba Switcher</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Исходный код</th><td>Открыт, лицензия MIT</td><td>Закрыт</td></tr>
-          <tr><th scope="row">Цена</th><td>Бесплатно</td><td>Бесплатно</td></tr>
-          <tr><th scope="row">Импорт и экспорт словарей</th><td>TXT и CSV, отчёт об ошибках по строкам</td><td>Нет</td></tr>
-          <tr><th scope="row">Обучение на ваших исправлениях</th><td>Да, на вашем Mac. Список выученного виден, выгружается и удаляется</td><td>Нет</td></tr>
-          <tr><th scope="row">Сеть</th><td>Только проверка обновлений, отключается. Аналитики и телеметрии нет, это видно в коде</td><td>Код закрыт, проверить нельзя</td></tr>
+          <tr><th scope="row">Платформы</th><td>macOS 14+ на Apple Silicon, бета для Windows</td><td>Windows, macOS</td><td>Windows, macOS</td></tr>
+          <tr><th scope="row">Цена</th><td>Бесплатно</td><td>Бесплатно</td><td>Classic для Windows бесплатна, Pro стоит 499&nbsp;₽ в год после 3 дней пробного периода</td></tr>
+          <tr><th scope="row">Исходный код</th><td>Открыт, лицензия MIT</td><td>Закрыт</td><td>Не опубликован</td></tr>
+          <tr><th scope="row">Языки на официальном сайте</th><td>7</td><td>Русский, английский</td><td>Русский, английский (Pro)</td></tr>
+          <tr><th scope="row">Обучение на ваших исправлениях</th><td>Да, на вашем компьютере. Список выученного виден, выгружается и удаляется</td><td>Нет (версия для Mac)</td><td>Да</td></tr>
+          <tr><th scope="row">Импорт и экспорт словарей</th><td>TXT и CSV, отчёт об ошибках по строкам</td><td>Нет (версия для Mac)</td><td>На официальном сайте не упоминается</td></tr>
+          <tr><th scope="row">Сеть</th><td>Ядро в сеть не ходит. Только проверка обновлений</td><td>Код закрыт, проверить нельзя</td><td>Pro раз в неделю обновляет языковую модель, версия Corporate работает без интернета</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">Сравнение с версией для Mac по состоянию на декабрь 2026 года. Если что-то устарело, напишите в <a href="https://github.com/__OWNER__/__REPO__/issues">issues</a>, поправим.</p>
-  </section>
-
-  <section class="band split" id="roadmap" aria-labelledby="roadmap-title">
-    <h2 id="roadmap-title">Что дальше</h2>
-    <div>
-      <ul class="plan">
-        <li><strong>Windows.</strong> То же ядро на Rust с нативной оболочкой.</li>
-        <li><strong>Другие языки.</strong> Украинская и другие раскладки помимо русской и английской.</li>
-        <li><strong>Точнее исправления.</strong> Меньше пропущенных слов при том же правиле: при сомнении не трогать.</li>
-      </ul>
-      <p class="note">Это планы без сроков. Подробности в <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/plan-wave2.md">плане разработки</a>.</p>
-    </div>
+    <p class="note">По официальным сайтам <a href="https://yandex.ru/soft/punto/">Punto Switcher</a> и <a href="https://caramba-switcher.com/">Caramba Switcher</a>, проверено в декабре 2026 года. Если что-то устарело, напишите в <a href="https://github.com/__OWNER__/__REPO__/issues">issues</a>, поправим.</p>
   </section>
 
   <section class="band" id="install" aria-labelledby="install-title">
-    <h2 id="install-title">Установка</h2>
+    <h2 id="install-title">Установка на Mac</h2>
     <div class="install">
       <ol class="steps">
         <li>
@@ -218,11 +268,11 @@ kubectl,en,4</code></pre>
         </li>
         <li>
           <h3>Откройте в первый раз</h3>
-          <p>Если в описании релиза написано «unsigned build», двойной щелчок macOS не пропустит. Нажмите на Tab Switcher.app в «Программах» правой кнопкой, выберите «Открыть», затем ещё раз «Открыть». Это нужно один раз.</p>
+          <p>Сборка не нотаризована, поэтому двойной щелчок macOS не пропустит. Нажмите на Tab Switcher.app в «Программах» правой кнопкой, выберите «Открыть», затем ещё раз «Открыть». В macOS 15 и новее, если кнопки «Открыть» нет, зайдите в Системные настройки, раздел «Конфиденциальность и безопасность», и нажмите «Всё равно открыть». Это нужно один раз для каждой версии.</p>
         </li>
         <li>
           <h3>Дайте два разрешения</h3>
-          <p>Кнопки в окне разрешений открывают нужные разделы Системных настроек (Конфиденциальность и безопасность). Включите Tab Switcher в обоих списках, и окно закроется само.</p>
+          <p>Кнопки в окне разрешений открывают нужные разделы Системных настроек (Конфиденциальность и безопасность). Включите Tab Switcher в обоих списках, и окно закроется само. После обновления macOS может спросить разрешения ещё раз: сборка не подписана сертификатом Developer ID.</p>
           <dl class="perms">
             <dt>Мониторинг ввода</dt>
             <dd>Чтобы видеть нажатия клавиш и заметить слово в неправильной раскладке. Нажатия не сохраняются и никуда не отправляются.</dd>
@@ -232,7 +282,7 @@ kubectl,en,4</code></pre>
         </li>
         <li>
           <h3>Проверьте раскладки</h3>
-          <p>В системе должны быть включены английская (ABC или US) и русская раскладки. Наберите <code>ghbdtn</code> и пробел.</p>
+          <p>Включите раскладки нужных языков в Системных настройках, раздел «Клавиатура», «Источники ввода». Наберите <code>ghbdtn</code> и пробел.</p>
         </li>
       </ol>
       <div class="install-shots">
@@ -245,11 +295,49 @@ kubectl,en,4</code></pre>
     </div>
   </section>
 
+  <section class="band split" id="windows" aria-labelledby="windows-title">
+    <div>
+      <h2 id="windows-title">Бета для Windows</h2>
+      <p>То же ядро на Rust, перехват клавиатуры и приложение в трее. Нужна Windows 10 22H2 или Windows 11, x64.</p>
+      <p><a class="button" href="https://github.com/__OWNER__/__REPO__/releases/latest">Скачать установщик</a></p>
+    </div>
+    <div>
+      <ol class="steps">
+        <li>
+          <h3>Скачайте установщик</h3>
+          <p>Файл <code>TabSwitcher-&lt;версия&gt;-x64-setup.exe</code> со страницы последнего релиза. Он ставит программу для текущего пользователя, права администратора не нужны.</p>
+        </li>
+        <li>
+          <h3>Пройдите SmartScreen</h3>
+          <p>Установщик пока не подписан, поэтому Windows покажет окно «Система Windows защитила ваш компьютер». Нажмите «Подробнее», затем «Выполнить в любом случае». Некоторые антивирусы ругаются на любую программу, которая перехватывает клавиатуру и печатает текст. Исходный код открыт, его можно проверить.</p>
+        </li>
+        <li>
+          <h3>Найдите значок в трее</h3>
+          <p>Через него открываются настройки. Двойной Shift исправляет последнее слово, <kbd>Shift</kbd>+<kbd>Scroll&nbsp;Lock</kbd> ставит на паузу.</p>
+        </li>
+      </ol>
+      <p class="note">Чего в бете пока нет: сочетания для выделенного текста (исправление, транслит, регистр) ничего не делают, а память и задержки на Windows ещё не замерены. Об ошибках пишите в <a href="https://github.com/__OWNER__/__REPO__/issues">issues</a>, указав приложение и ваши раскладки.</p>
+    </div>
+  </section>
+
   <section class="band split" id="privacy" aria-labelledby="privacy-title">
     <h2 id="privacy-title">Приватность</h2>
     <div>
-      <p>Нажатия клавиш нигде не записываются и никуда не отправляются. На диск, в папку программы на этом Mac, попадают только ваши списки и, если обучение включено, выученные слова.</p>
-      <p>В сеть программа ходит в одном случае: релизные сборки проверяют обновления через Sparkle. На втором запуске программа спросит, делать ли это автоматически, и это можно выключить. Сборки из исходников в сеть не ходят совсем. <a href="privacy.html">Политика конфиденциальности</a>.</p>
+      <p>Нажатия клавиш нигде не записываются и никуда не отправляются. На диск, в папку программы на вашем компьютере, попадают только ваши списки, счётчики по парам языков и, если обучение включено, выученные слова. При обучении на тексте сохраняются только добавленные слова.</p>
+      <p>Ядро в сеть не ходит. Исключение одно: проверка обновлений в релизных сборках, где есть модуль обновлений. На Mac её можно выключить, о Windows подробнее в политике. Сборки из исходников в сеть не ходят совсем. <a href="privacy.html">Политика конфиденциальности</a>.</p>
+    </div>
+  </section>
+
+  <section class="band split" id="roadmap" aria-labelledby="roadmap-title">
+    <h2 id="roadmap-title">Что дальше</h2>
+    <div>
+      <ul class="plan">
+        <li><strong>Windows.</strong> Исправление выделенного текста, замеры памяти и задержек, сборка для ARM64.</li>
+        <li><strong>Ещё языки.</strong> Французский и испанский.</li>
+        <li><strong>Подписанные сборки.</strong> Чтобы macOS и Windows не предупреждали при установке.</li>
+        <li><strong>Менеджеры пакетов.</strong> Homebrew, winget и Scoop.</li>
+      </ul>
+      <p class="note">Это планы без сроков. Подробности в <a href="https://github.com/__OWNER__/__REPO__/blob/main/docs/plan-wave2.md">плане разработки</a>.</p>
     </div>
   </section>
 
@@ -258,31 +346,35 @@ kubectl,en,4</code></pre>
     <div class="faq">
       <details>
         <summary>Это безопасно? Программа видит всё, что я печатаю.</summary>
-        <p>Видит, иначе не заметит неправильную раскладку. Но нажатия не записываются ни в файлы, ни в журналы и не уходят в сеть. В памяти держатся текущее и предыдущее слово, короткий список последних исправлений для меню и, пока обучение включено, счётчики незнакомых словарю слов. Незнакомое слово, набранное 4 раза, сохраняется в <code>~/Library/Application&nbsp;Support/TABswitcher/learned.csv</code>: обычно это имена и ники, но туда может попасть и пароль из одних букв, если поле не помечено как поле пароля. Выученные слова можно посмотреть, выгрузить и удалить, а обучение выключить. В исключённых приложениях и в полях паролей программа набор не обрабатывает. Подробнее в <a href="privacy.html">политике конфиденциальности</a>. Код открыт, это можно проверить.</p>
+        <p>Видит, иначе не заметит неправильную раскладку. Но нажатия не записываются ни в файлы, ни в журналы и не уходят в сеть. В памяти держатся текущее и предыдущее слово, короткий список последних исправлений для меню и, пока обучение включено, счётчики незнакомых словарю слов. Незнакомое слово, набранное 4 раза, сохраняется в <code>learned.csv</code>: обычно это имена и ники, но туда может попасть и пароль из одних букв, если поле не помечено как поле пароля. Выученные слова можно посмотреть, выгрузить и удалить, а обучение выключить. В исключённых приложениях и в полях паролей программа набор не обрабатывает. Подробнее в <a href="privacy.html">политике конфиденциальности</a>. Код открыт, это можно проверить.</p>
       </details>
       <details>
-        <summary>Зачем два разрешения?</summary>
+        <summary>Какие языки поддерживаются?</summary>
+        <p>Русский, английский, украинский, белорусский, казахский, немецкий и польский, одновременно до четырёх. Пары с разной письменностью, например английский и русский, переключаются сами. Пары, где ошибку трудно отличить от настоящего слова, работают только по двойному Shift. Режим каждой пары указан в <a href="#languages">таблице выше</a>. Варианты раскладок (ABC, US, «Русская», «Русская ПК») поддерживаются.</p>
+      </details>
+      <details>
+        <summary>Есть версия для Windows?</summary>
+        <p>Да, в бете: Windows 10 22H2 и Windows 11, x64. Установщик пока не подписан, поэтому SmartScreen предупредит при запуске. Исправление выделенного текста, транслит и смена регистра на Windows пока не работают. <a href="#windows">Как установить</a>.</p>
+      </details>
+      <details>
+        <summary>Зачем на Mac два разрешения?</summary>
         <p>Мониторинг ввода нужен, чтобы видеть нажатия клавиш. Универсальный доступ нужен, чтобы стереть неправильное слово, напечатать исправленное и прочитать выделенный текст. Без любого из них программа не работает. Разрешения выдаются в Системных настройках, раздел «Конфиденциальность и безопасность», и там же отзываются.</p>
       </details>
       <details>
         <summary>В каких форматах импорт и экспорт?</summary>
-        <p>Исключения: TXT, одно слово на строку, строки с <code>#</code> считаются комментариями. Автозамены: CSV с колонками <code>from,to</code>. Выученные слова: CSV с колонками <code>word,lang,count</code>, где язык <code>ru</code> или <code>en</code>. Кодировка UTF-8, переносы строк Windows и метка BOM не мешают.</p>
+        <p>Исключения: TXT, одно слово на строку, строки с <code>#</code> считаются комментариями. Автозамены: CSV с колонками <code>from,to</code>. Выученные слова: CSV с колонками <code>word,lang,count</code>, где <code>lang</code> это код языка, например <code>ru</code>, <code>en</code> или <code>uk</code>. Кодировка UTF-8, переносы строк Windows и метка BOM не мешают.</p>
       </details>
       <details>
         <summary>Как работает обучение?</summary>
-        <p>Если вы дважды отменили исправление слова, программа перестаёт его исправлять. Если дважды исправили слово сами, она начинает исправлять его автоматически. Слова, которые вы набираете и оставляете как есть, со временем тоже учитываются. Всё это хранится только на вашем Mac, видно на вкладке «Обучение» и выключается там же.</p>
+        <p>Если вы дважды отменили исправление слова, программа перестаёт его исправлять. Если дважды исправили слово сами, она начинает исправлять его автоматически. Слова, которые вы набираете и оставляете как есть, со временем тоже учитываются. По отменам и ручным исправлениям программа подстраивает осторожность для каждой пары языков. Всё это хранится только на вашем компьютере, видно на вкладке «Обучение» и выключается там же.</p>
       </details>
       <details>
         <summary>Как удалить программу?</summary>
-        <p>Завершите Tab Switcher из меню в строке меню и перенесите его из «Программ» в Корзину. Чтобы удалить и данные, сотрите папку <code>~/Library/Application&nbsp;Support/TABswitcher/</code>, а в Системных настройках уберите программу из списков «Мониторинг ввода» и «Универсальный доступ». Если ставили через Homebrew, хватит команды <code class="selectable">brew uninstall --zap --cask tab-switcher</code>.</p>
+        <p>На Mac завершите Tab Switcher из меню в строке меню и перенесите его из «Программ» в Корзину. Чтобы удалить и данные, сотрите папку <code>~/Library/Application&nbsp;Support/TABswitcher/</code>, а в Системных настройках уберите программу из списков «Мониторинг ввода» и «Универсальный доступ». На Windows удалите программу в «Параметрах», в разделе приложений, а данные лежат в <code>%APPDATA%\TabSwitcher\</code>.</p>
       </details>
       <details>
         <summary>Работает на Mac с процессором Intel?</summary>
-        <p>Нет. Программа собирается только для Apple Silicon (M1 и новее) и требует macOS 14 Sonoma или новее.</p>
-      </details>
-      <details>
-        <summary>А другие раскладки, например украинская?</summary>
-        <p>Пока нет. Первая версия работает с русской и английской раскладками. Варианты раскладок (ABC, US, «Русская», «Русская ПК») поддерживаются.</p>
+        <p>Нет. Версия для Mac собирается только для Apple Silicon (M1 и новее) и требует macOS 14 Sonoma или новее.</p>
       </details>
     </div>
   </section>
@@ -293,9 +385,10 @@ kubectl,en,4</code></pre>
     <a href="https://github.com/__OWNER__/__REPO__">GitHub</a>
     <a href="https://github.com/__OWNER__/__REPO__/blob/main/LICENSE">Лицензия MIT</a>
     <a href="privacy.html">Конфиденциальность</a>
+    <a href="en/" hreflang="en" lang="en">English</a>
   </p>
-  <p>Частотные словари построены на списках <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a> (Hermit Dave) из данных OpenSubtitles и распространяются по лицензии <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ru">CC BY-SA 4.0</a>.</p>
-  <p>Punto Switcher является товарным знаком своего владельца. Tab Switcher с ним не связан.</p>
+  <p>Языковые модели построены на частотных списках <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a> (Hermit Dave) из данных OpenSubtitles и на выгрузках белорусской и казахской <a href="https://dumps.wikimedia.org/">Википедии</a>. Они распространяются по лицензии <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ru">CC BY-SA 4.0</a>. Предложения для проверки точности взяты из <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0 FR).</p>
+  <p>Punto Switcher и Caramba Switcher являются товарными знаками своих владельцев. Tab Switcher с ними не связан.</p>
 </footer>
 </body>
 </html>
