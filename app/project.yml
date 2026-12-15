@@ -6,7 +6,7 @@ settings:
   base:
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     # Sparkle feed and EdDSA public key, set by .github/workflows/release.yml.
     # Empty in local builds, which turns the updater off (no update UI, no network).

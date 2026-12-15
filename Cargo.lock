@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "build-models"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bzip2",
  "fst",
@@ -3679,7 +3679,7 @@ dependencies = [
 
 [[package]]
 name = "tabswitcher-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "fst",
@@ -3689,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "tabswitcher-mac"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core-foundation",
  "core-graphics",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "tabswitcher-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tabswitcher-core",
  "windows 0.101.0",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "tabswitcher-win-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
